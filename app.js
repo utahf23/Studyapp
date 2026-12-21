@@ -1,0 +1,196 @@
+// app.js: Firebase login + cloud sync + Gemini AI for the study app.
+// Does not touch the HTML or CSS. It replaces the app's functions at runtime.
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app-check.js";
+import {
+  getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
+  signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+import { getAI, getGenerativeModel, GoogleAIBackend } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-ai.js";
+
+/* ====== 1. PASTE YOUR VALUES HERE ====== */
+const firebaseConfig = {
+  apiKey: "PASTE_API_KEY",
+  authDomain: "PASTE_AUTH_DOMAIN",
+  projectId: "PASTE_PROJECT_ID",
+  storageBucket: "PASTE_STORAGE_BUCKET",
+  messagingSenderId: "PASTE_SENDER_ID",
+  appId: "PASTE_APP_ID"
+};
+const RECAPTCHA_ENTERPRISE_KEY = "PASTE_RECAPTCHA_ENTERPRISE_SITE_KEY";
+const GEMINI_MODEL = "gemini-3.6-flash"; // check firebase.google.com/docs/ai-logic/models for the current name
+/* ======================================= */
+
+const app = initializeApp(firebaseConfig);
+initializeAppCheck(app, {
+  provider: new ReCaptchaEnterpriseProvider(RECAPTCHA_ENTERPRISE_KEY),
+  isTokenAutoRefreshEnabled: true
+});
+const auth = getAuth(app);
+const db = getFirestore(app);
+const ai = getAI(app, { backend: new GoogleAIBackend() });
+const model = getGenerativeModel(ai, { model: GEMINI_MODEL });
+
+const LS_KEY = (typeof K !== "undefined" && K) ? K : "studyapp1";
+const val = id => (document.getElementById(id) || { value: "" }).value.trim();
+const say = m => { try { window.toast(m); } catch (e) { console.log(m); } };
+
+/* ---------- Error messages ---------- */
+function authMsg(e) {
+  const c = (e && e.code) || "";
+  if (c === "auth/invalid-credential" || c === "auth/wrong-password" || c === "auth/user-not-found") return "Wrong email or password.";
+  if (c === "auth/email-already-in-use") return "An account with this email already exists. Log in instead.";
+  if (c === "auth/weak-password") return "Password must be at least 6 characters.";
+  if (c === "auth/invalid-email") return "Enter a valid email address.";
+  if (c === "auth/network-request-failed") return "No internet connection.";
+  if (c === "auth/too-many-requests") return "Too many attempts. Wait a moment and try again.";
+  if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "";
+  if (c === "auth/unauthorized-domain") return "This domain is not authorised in Firebase.";
+  return "Something went wrong. Try again.";
+}
+
+/* ---------- Login / signup (replaces the app's local-only versions) ---------- */
+let pendingName = "";
+
+async function googleIn() {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { const m = authMsg(e); if (m) say(m); }
+}
+
+window.signUp = async function (g) {
+  if (g) return googleIn();
+  const email = val("em").toLowerCase(), pw = val("pw");
+  if (!email.includes("@") || email.length < 5) return say("Enter a valid email address");
+  if (pw.length < 6) return say("Password must be at least 6 characters");
+  pendingName = val("nm0");
+  try { await createUserWithEmailAndPassword(auth, email, pw); }
+  catch (e) { pendingName = ""; const m = authMsg(e); if (m) say(m); }
+};
+
+window.logIn = async function (g) {
+  if (g) return googleIn();
+  const email = val("em").toLowerCase(), pw = val("pw");
+  if (!email) return say("Enter your email address");
+  if (!pw) return say("Enter your password");
+  try { await signInWithEmailAndPassword(auth, email, pw); }
+  catch (e) { const m = authMsg(e); if (m) say(m); }
+};
+
+// Call appSignOut() from the console or any button you add later.
+window.appSignOut = async function () {
+  try { await signOut(auth); } catch (e) {}
+  try { localStorage.removeItem(LS_KEY); } catch (e) {}
+  location.reload();
+};
+
+/* ---------- Cloud sync (Firestore: users/{uid}/data/state) ---------- */
+let cloudReady = false, syncTimer = null;
+const stateRef = uid => doc(db, "users", uid, "data", "state");
+
+function snapshotJson() {
+  const copy = Object.assign({}, S);
+  delete copy.lib;   // large uploaded materials stay on this device for now
+  delete copy.accts; // local-only account list is no longer used
+  return JSON.stringify(copy);
+}
+
+async function pushNow() {
+  const u = auth.currentUser;
+  if (!u || !cloudReady || !navigator.onLine) return;
+  try {
+    const json = snapshotJson();
+    if (json.length > 900000) { console.warn("State too large for one Firestore document."); return; }
+    await setDoc(stateRef(u.uid), { json, updated: Date.now() });
+  } catch (e) { console.warn("Cloud save failed", e); }
+}
+
+function queueSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(pushNow, 2500);
+}
+
+// Hook the app's own save() without editing it: it writes to localStorage.
+const _setItem = Storage.prototype.setItem;
+Storage.prototype.setItem = function (k, v) {
+  _setItem.call(this, k, v);
+  if (this === window.localStorage && k === LS_KEY) queueSync();
+};
+addEventListener("visibilitychange", () => { if (document.hidden) pushNow(); });
+
+onAuthStateChanged(auth, async user => {
+  cloudReady = false;
+  if (!user) {
+    if (S.user) { S.user = 0; save(); R(); }
+    return;
+  }
+  const keepLib = S.lib;
+  try {
+    const snap = await getDoc(stateRef(user.uid));
+    if (snap.exists()) {
+      S = JSON.parse(snap.data().json);
+      if (keepLib) S.lib = keepLib;
+    } else {
+      S.needOnb = 1; S.needPop = 1; // brand-new account: show onboarding
+    }
+  } catch (e) {
+    console.warn("Cloud load failed", e);
+    say("Could not load your cloud data. Check your internet.");
+  }
+  const em = user.email || "";
+  const nice = em ? em.split("@")[0] : "Student";
+  S.name = user.displayName || pendingName || S.name || (nice[0].toUpperCase() + nice.slice(1));
+  S.user = 1; S.acct = em;
+  pendingName = "";
+  cloudReady = true;
+  save(); R();
+  pushNow();
+});
+
+/* ---------- Gemini (replaces window.claude used by the app) ---------- */
+function fileToPart(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res({ inlineData: { data: String(r.result).split(",")[1], mimeType: file.type || "image/jpeg" } });
+    r.onerror = () => rej(new Error("read failed"));
+    r.readAsDataURL(file);
+  });
+}
+
+async function buildContents(input, images) {
+  const msgs = typeof input === "string" ? [{ role: "user", content: input }] : input;
+  const contents = msgs.map(m => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: String(m.content) }]
+  }));
+  if (images && images.length) {
+    const parts = await Promise.all(images.map(fileToPart));
+    contents[contents.length - 1].parts.push(...parts);
+  }
+  return contents;
+}
+
+async function sample(input, opts) {
+  opts = opts || {};
+  if (!auth.currentUser) throw { code: "auth", text: "Please log in to use AI." };
+  try {
+    const contents = await buildContents(input, opts.images);
+    const result = await model.generateContentStream({ contents });
+    let text = "";
+    for await (const chunk of result.stream) {
+      text += chunk.text();
+      if (opts.onText) opts.onText({ text });
+    }
+    return { text };
+  } catch (e) {
+    if (e && e.code === "auth") throw e;
+    const msg = String((e && e.message) || e);
+    console.warn("Gemini error", e);
+    if (/429|quota|rate/i.test(msg)) throw { code: "rate_limited", text: "Too many requests. Wait a moment." };
+    throw { code: "error", text: "Something went wrong. Try again." };
+  }
+}
+sample.limits = async () => ({ images: { maxCount: 5 } });
+
+window.claude = { use: async () => sample };
