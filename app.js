@@ -12,15 +12,15 @@ import { getAI, getGenerativeModel, GoogleAIBackend } from "https://www.gstatic.
 
 /* ====== 1. PASTE YOUR VALUES HERE ====== */
 const firebaseConfig = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "PASTE_AUTH_DOMAIN",
-  projectId: "PASTE_PROJECT_ID",
-  storageBucket: "PASTE_STORAGE_BUCKET",
-  messagingSenderId: "PASTE_SENDER_ID",
-  appId: "PASTE_APP_ID"
+  apiKey: "AIzaSyAutMSyZi3jd-rSA-gS6A49bFJl2HXbpEA",
+  authDomain: "study-app-2a835.firebaseapp.com",
+  projectId: "study-app-2a835",
+  storageBucket: "study-app-2a835.firebasestorage.app",
+  messagingSenderId: "652603344523",
+  appId: "1:652603344523:web:dff685e5093b109e40f68e"
 };
-const RECAPTCHA_ENTERPRISE_KEY = "PASTE_RECAPTCHA_ENTERPRISE_SITE_KEY";
-const GEMINI_MODEL = "gemini-3.6-flash"; // check firebase.google.com/docs/ai-logic/models for the current name
+const RECAPTCHA_ENTERPRISE_KEY = "6Ld5Tk0uAAAAAPmeECwCOoOKcyMl58e9ck_0l-0Q";
+const GEMINI_MODEL = "gemini-3.8-flash"; // check firebase.google.com/docs/ai-logic/models for the current name
 /* ======================================= */
 
 const app = initializeApp(firebaseConfig);
