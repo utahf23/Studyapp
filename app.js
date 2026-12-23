@@ -20,7 +20,7 @@ const firebaseConfig = {
   appId: "1:652603344523:web:dff685e5093b109e40f68e"
 };
 const RECAPTCHA_ENTERPRISE_KEY = "6Ld5Tk0uAAAAAPmeECwCOoOKcyMl58e9ck_0l-0Q";
-const GEMINI_MODEL = "gemini-3.8-flash"; // check firebase.google.com/docs/ai-logic/models for the current name
+const GEMINI_MODEL = "gemini-3.5-flash-lite"; // fast model; check firebase.google.com/docs/ai-logic/models for the current name
 /* ======================================= */
 
 const app = initializeApp(firebaseConfig);
@@ -164,6 +164,9 @@ async function buildContents(input, images) {
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: String(m.content) }]
   }));
+  if (Array.isArray(input)) { // tutor chat only: keep replies short
+    contents[contents.length - 1].parts.push({ text: "\n\nReply style: answer directly in under 120 words, in plain text with no Markdown symbols. Go longer only if I ask for detail." });
+  }
   if (images && images.length) {
     const parts = await Promise.all(images.map(fileToPart));
     contents[contents.length - 1].parts.push(...parts);
@@ -176,7 +179,9 @@ async function sample(input, opts) {
   if (!auth.currentUser) throw { code: "auth", text: "Please log in to use AI." };
   try {
     const contents = await buildContents(input, opts.images);
-    const result = await model.generateContentStream({ contents });
+    const result = await model.generateContentStream(
+      opts.json ? { contents, generationConfig: { responseMimeType: "application/json" } } : { contents }
+    );
     let text = "";
     for await (const chunk of result.stream) {
       text += chunk.text();
@@ -191,6 +196,12 @@ async function sample(input, opts) {
     throw { code: "error", text: "Something went wrong. Try again." };
   }
 }
+// Flashcards, quizzes and the assignment solver need parsed JSON back.
+sample.json = async (input, opts) => {
+  const { text } = await sample(input, Object.assign({}, opts, { json: true }));
+  try { return JSON.parse(text.replace(/^\s*```(?:json)?|```\s*$/g, "")); }
+  catch (e) { throw { code: "error", text: "The AI reply was incomplete. Try again." }; }
+};
 sample.limits = async () => ({ images: { maxCount: 5 } });
 
 window.claude = { use: async () => sample };
