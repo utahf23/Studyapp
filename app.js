@@ -91,6 +91,86 @@ window.appSignOut = async function () {
   location.reload();
 };
 
+/* ---------- Premium: owner access + OPay payments ---------- */
+const BILLING_URL = ""; // paste your Cloudflare Worker URL here, no slash at the end
+const OWNER = "utahf23@gmail.com";
+const isOwner = u => !!u && u.emailVerified && (u.email || "").toLowerCase() === OWNER;
+function grantOwner() { S.sub = { l: "Owner", p: 0, until: Date.now() + 3153600000000 }; S.needPop = 0; }
+
+async function billing(path, body) {
+  const token = await auth.currentUser.getIdToken();
+  const r = await fetch(BILLING_URL + path, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: body && JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "Payment server error. Try again.");
+  return j;
+}
+
+// The server decides who has Premium.
+async function refreshPlan() {
+  const u = auth.currentUser;
+  if (!u) return null;
+  if (isOwner(u)) { grantOwner(); save(); R(); return null; }
+  if (!BILLING_URL) return null;
+  try {
+    const j = await billing("/entitlement");
+    if (auth.currentUser !== u) return null;
+    if (j.until) { S.sub = { l: j.plan, p: j.price, until: j.until }; if (j.until > Date.now()) S.needPop = 0; }
+    else { S.sub = null; S.tier = "free"; }
+    save(); R();
+    return j;
+  } catch (e) { console.warn("Plan check failed", e); return null; }
+}
+
+// After returning from OPay, wait for the payment to be confirmed.
+async function afterPayment() {
+  const ref = new URLSearchParams(location.search).get("pay");
+  const first = await refreshPlan();
+  if (!ref || !BILLING_URL) return;
+  history.replaceState(null, "", location.pathname);
+  let j = first;
+  for (let i = 0; i < 6; i++) {
+    if (j && j.refs.includes(ref)) return say("Payment confirmed. Premium is active.");
+    await new Promise(r => setTimeout(r, 5000));
+    j = await refreshPlan();
+  }
+  say("Payment not confirmed yet. If you were charged, reopen the app shortly.");
+}
+
+async function inPlayApp() { // Google Play does not allow OPay inside the Play Store app
+  if (!("getDigitalGoodsService" in window)) return false;
+  try { await window.getDigitalGoodsService("https://play.google.com/billing"); return true; }
+  catch (e) { return false; }
+}
+
+let paying = false;
+addEventListener("pageshow", () => { paying = false; });
+window.buySub = async function () {
+  const u = auth.currentUser;
+  if (isOwner(u)) return say("Your account already has every plan.");
+  if (!u) return say("Please log in first.");
+  if (!BILLING_URL) return say("Payments are not set up yet.");
+  if (paying) return;
+  if (!navigator.onLine) return say("You are offline. Connect to subscribe.");
+  paying = true;
+  if (await inPlayApp()) { paying = false; return say("Subscriptions in the Android app are coming soon."); }
+  const b = document.getElementById("pbs");
+  if (b) { b.disabled = true; b.textContent = "Opening OPay..."; }
+  try {
+    await pushNow();
+    const j = await billing("/opay/create", { plan: psub()[4] });
+    location.assign(j.url);
+  } catch (e) { paying = false; say(e.message); R(); }
+};
+
+if (BILLING_URL && typeof window.plans === "function") { // wording only, design unchanged
+  const basePlans = window.plans;
+  window.plans = () => basePlans().replace("Payments are not connected yet, so subscribing here is a preview.", "Payments are handled securely by OPay.");
+}
+
 /* ---------- Cloud sync (Firestore: users/{uid}/data/state) ---------- */
 let cloudReady = false, syncTimer = null, leaving = false, forceOut = false;
 const stateRef = uid => doc(db, "users", uid, "data", "state");
@@ -160,10 +240,12 @@ onAuthStateChanged(auth, async user => {
   S.name = user.displayName || pendingName || S.name || (nice[0].toUpperCase() + nice.slice(1));
   S.user = 1; S.acct = em || user.uid;
   pendingName = "";
+  if (isOwner(user)) grantOwner();
   if (loaded) window.countReturn();
   cloudReady = loaded; // a failed load must never overwrite the cloud copy
   save(); R();
   pushNow();
+  afterPayment();
 });
 
 /* ---------- Gemini (replaces window.claude used by the app) ---------- */
