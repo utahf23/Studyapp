@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Study App</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="theme-color" content="#19123C">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#F4F2FB;--ink:#1B1736;--muted:#6B6788;--soft:#9A94BD;--accent:#6C4DF6;--accent-d:#4A2FD4;--lav:#E9E3FF;--peach:#FFE4D4;--sky:#DCEEFF;--r-lg:28px;--r-md:24px;--sh:0 1px 2px rgba(60,40,140,.05),0 8px 24px rgba(60,40,140,.08);font-family:'Plus Jakarta Sans',Inter,-apple-system,'Segoe UI',sans-serif}
@@ -1016,6 +1020,7 @@ applyPos();toUser();blinkLoop();idle();setTimeout(sync,350);
 })();
 </script>
 
+<script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
