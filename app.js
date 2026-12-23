@@ -87,7 +87,7 @@ window.appSignOut = async function () {
   leaving = true; cloudReady = false; clearTimeout(syncTimer);
   try { await signOut(auth); }
   catch (e) { leaving = false; return say("Could not sign out. Try again."); }
-  try { localStorage.removeItem(LS_KEY); } catch (e) {}
+  try { localStorage.removeItem(LS_KEY); sessionStorage.removeItem("counted"); } catch (e) {}
   location.reload();
 };
 
@@ -148,7 +148,7 @@ onAuthStateChanged(auth, async user => {
       S = JSON.parse(snap.data().json);
       if (keepLib) S.lib = keepLib;
     } else {
-      S.needOnb = 1; S.needPop = 1; // brand-new account: show onboarding
+      S.needOnb = 1; S.needPop = 0; // brand-new account: show onboarding
     }
     loaded = true;
   } catch (e) {
@@ -160,6 +160,7 @@ onAuthStateChanged(auth, async user => {
   S.name = user.displayName || pendingName || S.name || (nice[0].toUpperCase() + nice.slice(1));
   S.user = 1; S.acct = em || user.uid;
   pendingName = "";
+  if (loaded) window.countReturn();
   cloudReady = loaded; // a failed load must never overwrite the cloud copy
   save(); R();
   pushNow();
