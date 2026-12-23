@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Study App</title>
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-192.png">
@@ -278,9 +279,9 @@ mark{background:#FFE58A;color:#1B1736;border-radius:4px;padding:0 2px}
 .hm{display:block;text-align:center;padding:10px 0 2px;font-weight:700;font-size:14px;color:var(--accent-d);cursor:pointer}
 .row .hm{display:inline;text-align:right}
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js" integrity="sha384-nFoSjZIoH3CCp8W639jJyQkuPHinJ2NHe7on1xvlUA7SuGfJAfvMldrsoAVm6ECz" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
 <style id="mxcss">
 /* AI buddy */
 .screen{overflow:hidden;overflow:clip}
@@ -456,7 +457,7 @@ const toolV=()=>({cards:cardsX,quiz:quizX,vid:vidX,asg:asgX,notes:notesX,past:pa
 const keep=()=>{const s=$('#sc'),y=s?s.scrollTop:0;R();const t=$('#sc');if(t)t.scrollTop=y};
 const chunk=t=>{const o=[];for(let i=0;i<t.length;i+=2500)o.push(t.slice(i,i+2500));return o};
 async function getText(f){const n=f.name.toLowerCase(),b=await f.arrayBuffer();let pg=[];
-if(n.endsWith('.pdf')){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const d=await pdfjsLib.getDocument({data:b}).promise;for(let i=1;i<=Math.min(d.numPages,120);i++){const c=await(await d.getPage(i)).getTextContent();pg.push(c.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join(''))}}
+if(n.endsWith('.pdf')){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const d=await pdfjsLib.getDocument({data:b,isEvalSupported:false}).promise;for(let i=1;i<=Math.min(d.numPages,120);i++){const c=await(await d.getPage(i)).getTextContent();pg.push(c.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join(''))}}
 else if(n.endsWith('.docx'))pg=chunk((await mammoth.extractRawText({arrayBuffer:b})).value);
 else if(n.endsWith('.pptx')){const z=await JSZip.loadAsync(b),ks=Object.keys(z.files).filter(k=>k.startsWith('ppt/slides/slide')&&k.endsWith('.xml')).sort((a,c)=>+a.split('slide').pop().split('.')[0]-+c.split('slide').pop().split('.')[0]);for(const k of ks){const x=new DOMParser().parseFromString(await z.file(k).async('string'),'text/xml');pg.push([...x.getElementsByTagName('a:t')].map(e=>e.textContent).join(' '))}}
 else pg=chunk(new TextDecoder().decode(b));
@@ -796,7 +797,7 @@ if(window.flutter_inappwebview)return window.flutter_inappwebview.callHandler('p
 return new Promise((ok,no)=>{const t=setTimeout(()=>{window.__pp=null;no(new Error('Purchase timed out'))},300000);window.__pp=r=>{clearTimeout(t);r&&r.ok!==false&&r.purchaseToken?ok(r):no(new Error(r&&r.error||'Purchase cancelled'))};try{window.Android.purchase(productId,basePlanId)}catch(e){clearTimeout(t);window.__pp=null;no(e)}})}
 let buying=0;
 async function buySub(){const x=psub();
-if(!hasPlay()){S.sub={l:x[0],p:x[2],until:NOW()+x[1]*864e5};S.needPop=0;save();toast('Preview only: '+x[0]+' active until '+pdate(S.sub.until));return R()}
+if(!hasPlay())return toast('Payments are only available in the Android app.');
 if(buying)return;if(S.off||!navigator.onLine)return toast('You are offline. Connect to subscribe.');
 if(!IAP.api)return toast('Billing server is not configured yet.');
 buying=1;const b=$('#pbs');if(b){b.disabled=true;b.textContent='Opening Google Play...'}
@@ -888,7 +889,7 @@ const sm=await aiSample(),L=M[M.length-1],up=()=>{const e=$('#msgs');if(e){e.inn
 if(!sm){if(window.LIM)showPay('You have used all '+FREE.ai+' free AI requests for today. They reset tomorrow, or go Premium for unlimited.');L.content=window.LIM?'You have used all your free AI requests for today. They reset tomorrow, or go Premium for unlimited.':(S.off||!navigator.onLine)?'You are offline. The AI tutor needs internet.':'The AI tutor is available when this page is opened inside Claude.';return up()}
 busy=1;try{await sm(M.slice(0,-1).map((m,i,a)=>({role:m.role,content:i<a.length-1?m.content:P[mode]+(S.profile?' The student studies '+S.profile.dept+' ('+S.profile.level+' level) at '+S.profile.uni+'.':'')+' Keep that tutoring approach (in Socratic mode still guide with a hint), but these length and relevance rules come first: address only what was asked and start straight away. No preamble, no repeating the question, no unrequested background, examples or tips. Give 1 to 3 sentences for a simple question and at most 120 words otherwise, unless the student asks for more detail or the problem needs full worked steps. Mention their course only if the question is about it. If the question is unclear, ask one short question.\n\nStudent: '+m.content})),{cache:false,onText:({text})=>{L.content=text;up()}})}catch(e){if(!L.content)L.content='Sorry, something went wrong. Please try again.'}busy=0;up()}
 function me(){return`<h1 style="font-size:28px;margin-top:20px">Profile</h1>${profC()}${prefs()}${commC()}${jrC()}${gam()}<div class="card"><b style="font-size:15px">Display name</b><input class="inp" id="nm" value="${esc(S.name)}" style="margin:12px 0"><button class="btn p w" onclick="S.name=V$('nm')||S.name;save();toast('Saved');R()">Save</button></div>
-<div class="card"><b style="font-size:15px">Account</b><p class="cap" style="margin:6px 0 14px">${plr(S.quiz.length,'quiz','quizzes')} · ${plr(S.cards.length,'flashcard')} · ${hours()}h studied</p><button class="btn w" style="box-shadow:var(--sh);margin-bottom:10px" onclick="exportD()">Export my data</button><button class="btn w" style="box-shadow:var(--sh);margin-bottom:10px" onclick="exportCards()">Export flashcards (CSV)</button><button class="btn w" style="box-shadow:var(--sh)" onclick="S.user=0;save();V='home';R()">Sign out</button></div>
+<div class="card"><b style="font-size:15px">Account</b><p class="cap" style="margin:6px 0 14px">${plr(S.quiz.length,'quiz','quizzes')} · ${plr(S.cards.length,'flashcard')} · ${hours()}h studied</p><button class="btn w" style="box-shadow:var(--sh);margin-bottom:10px" onclick="exportD()">Export my data</button><button class="btn w" style="box-shadow:var(--sh);margin-bottom:10px" onclick="exportCards()">Export flashcards (CSV)</button><button class="btn w" style="box-shadow:var(--sh)" onclick="window.appSignOut?appSignOut():(S.user=0,save(),V='home',R())">Sign out</button></div>
 <button class="btn w" style="background:#FFE1E1;color:#B3261E;box-shadow:none" onclick="if(this.dataset.a){try{localStorage.removeItem(K)}catch(e){}location.reload()}else{this.dataset.a=1;this.textContent='Tap again to erase everything'}">Reset all data</button>`}
 function a11y(){document.querySelectorAll('#app [onclick]:not(button):not(input):not(textarea),#app label.btn').forEach(e=>{if(!e.hasAttribute('tabindex'))e.tabIndex=0;if(!e.getAttribute('role')&&e.tagName!='LABEL')e.setAttribute('role','button')})}
 let _RK='';function renderShell(){const s0=g$('sc'),y=s0?s0.scrollTop:0,k=V+'|'+seg+'|'+(S.needOnb||ONE?(ON?ON.step:'o'):'-')+'|'+S.user;if(S.user&&(S.needOnb||ONE)){document.documentElement.dataset.t=S.dark?'dark':'';$('#app').innerHTML=onb()}else renderBase();a11y();const s1=g$('sc');if(s1&&k==_RK)s1.scrollTop=y;_RK=k;if(S.user&&S.needPop&&!(S.needOnb||ONE)){if(isPrem()){S.needPop=0;save()}else{const q0=g$('pop');if(q0)q0.remove();$('#app').insertAdjacentHTML('beforeend',popH())}}}

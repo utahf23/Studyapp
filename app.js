@@ -78,15 +78,21 @@ window.logIn = async function (g) {
   catch (e) { const m = authMsg(e); if (m) say(m); }
 };
 
-// Call appSignOut() from the console or any button you add later.
+// Back up, sign out of Firebase, then remove this account's data from the device.
 window.appSignOut = async function () {
-  try { await signOut(auth); } catch (e) {}
+  if (auth.currentUser && !(await pushNow()) && !forceOut) {
+    forceOut = true;
+    return say("Backup failed. Tap Sign out again to leave anyway.");
+  }
+  leaving = true; cloudReady = false; clearTimeout(syncTimer);
+  try { await signOut(auth); }
+  catch (e) { leaving = false; return say("Could not sign out. Try again."); }
   try { localStorage.removeItem(LS_KEY); } catch (e) {}
   location.reload();
 };
 
 /* ---------- Cloud sync (Firestore: users/{uid}/data/state) ---------- */
-let cloudReady = false, syncTimer = null;
+let cloudReady = false, syncTimer = null, leaving = false, forceOut = false;
 const stateRef = uid => doc(db, "users", uid, "data", "state");
 
 function snapshotJson() {
@@ -98,12 +104,13 @@ function snapshotJson() {
 
 async function pushNow() {
   const u = auth.currentUser;
-  if (!u || !cloudReady || !navigator.onLine) return;
+  if (!u || !cloudReady || !navigator.onLine) return false;
   try {
     const json = snapshotJson();
-    if (json.length > 900000) { console.warn("State too large for one Firestore document."); return; }
+    if (json.length > 900000) { console.warn("State too large for one Firestore document."); return false; }
     await setDoc(stateRef(u.uid), { json, updated: Date.now() });
-  } catch (e) { console.warn("Cloud save failed", e); }
+    return true;
+  } catch (e) { console.warn("Cloud save failed", e); return false; }
 }
 
 function queueSync() {
@@ -121,6 +128,15 @@ addEventListener("visibilitychange", () => { if (document.hidden) pushNow(); });
 
 onAuthStateChanged(auth, async user => {
   cloudReady = false;
+  if (leaving) return;
+  // Never show or upload one account's data under another account.
+  if (user && S.acct && S.acct.toLowerCase() !== (user.email || user.uid).toLowerCase()) {
+    leaving = true;
+    localStorage.removeItem(LS_KEY);
+    location.reload();
+    return;
+  }
+  let loaded = false;
   if (!user) {
     if (S.user) { S.user = 0; save(); R(); }
     return;
@@ -134,6 +150,7 @@ onAuthStateChanged(auth, async user => {
     } else {
       S.needOnb = 1; S.needPop = 1; // brand-new account: show onboarding
     }
+    loaded = true;
   } catch (e) {
     console.warn("Cloud load failed", e);
     say("Could not load your cloud data. Check your internet.");
@@ -141,9 +158,9 @@ onAuthStateChanged(auth, async user => {
   const em = user.email || "";
   const nice = em ? em.split("@")[0] : "Student";
   S.name = user.displayName || pendingName || S.name || (nice[0].toUpperCase() + nice.slice(1));
-  S.user = 1; S.acct = em;
+  S.user = 1; S.acct = em || user.uid;
   pendingName = "";
-  cloudReady = true;
+  cloudReady = loaded; // a failed load must never overwrite the cloud copy
   save(); R();
   pushNow();
 });
