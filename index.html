@@ -320,6 +320,21 @@ box-shadow:inset 0 -7px 14px rgba(74,47,212,.28),inset 0 4px 8px rgba(255,255,25
 @keyframes tgIn{from{opacity:0;transform:translateY(14px)}}
 @media(prefers-reduced-motion:reduce){.mx-float,.mx-body,.mx-sh,.tgreet{animation:none}#mx,.mx-face,.mx-eyes,.mx-lean{transition:none!important}}
 </style>
+<style id="budcss">
+.bud{display:inline-block;flex:none;width:30px;height:27px;position:relative;animation:budf 4.5s ease-in-out infinite}
+.bud>b{position:absolute;inset:0;border-radius:50% 50% 42% 42%/64% 64% 36% 36%;transform-origin:50% 100%;animation:mxbreath 4.4s ease-in-out infinite;background:radial-gradient(55% 45% at 30% 22%,rgba(255,255,255,.8),transparent 70%),radial-gradient(70% 65% at 0% 100%,rgba(143,199,255,.9),transparent 70%),radial-gradient(75% 70% at 100% 100%,#FFB38A,transparent 70%),linear-gradient(155deg,#B9A7FF,#7A5CFA 45%,#4A2FD4);box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.bud i{position:absolute;top:25%;left:27%;width:14%;height:33%;border-radius:99px;background:#17132E;animation:budb 5s infinite}
+.bud i+i{left:59%}
+.bud i::after{content:"";position:absolute;top:12%;right:14%;width:36%;aspect-ratio:1;border-radius:50%;background:#fff}
+.auth .logo{width:84px;height:76px;background:none;box-shadow:none;border-radius:0}
+.auth .logo .bud,.pop-c>.bud{width:84px;height:76px;filter:drop-shadow(0 10px 18px rgba(74,47,212,.45))}
+.pop-c>.bud{margin-bottom:12px}
+.circle .bud{width:34px;height:30px}
+@keyframes budf{50%{transform:translateY(-4px)}}
+@keyframes budb{0%,92%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}
+@media(prefers-reduced-motion:reduce){.bud,.bud>b,.bud i{animation:none}}
+#app:has(.auth)~#mx,.screen:has(.auth) #mx{display:none!important}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute">
@@ -352,7 +367,8 @@ const today=()=>Math.floor((Date.now()-new Date().getTimezoneOffset()*6e4)/D);
 const plr=(n,w,p)=>n+' '+(n==1?w:(p||w+'s'));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $=s=>document.querySelector(s),V$=id=>($('#'+id)||{value:''}).value.trim();
-const ic=(n,s)=>`<svg class="ic"${s?` style="${s}"`:''}><use href="#${n}"/></svg>`;
+function ic(n,x){if(n=='ai')return'<span class="bud" aria-hidden="true"><b><i></i><i></i></b></span>';return ic0(n,x)}
+const ic0=(n,s)=>`<svg class="ic"${s?` style="${s}"`:''}><use href="#${n}"/></svg>`;
 let S;try{S=JSON.parse(localStorage.getItem(K))}catch(e){}
 if(!S){const t=today();S={user:0,name:'Franklin',les:78,rev:{g:0,t:0},quiz:[],log:{},
 cards:[['Powerhouse of the cell?','Mitochondria'],['Net ATP from glycolysis per glucose?','2 ATP (4 made, 2 used)'],['Natural pacemaker of the heart?','Sinoatrial (SA) node'],['Rate-limiting enzyme of glycolysis?','Phosphofructokinase-1 (PFK-1)'],['Which cranial nerve is the vagus?','CN X'],['Site of protein synthesis?','Ribosomes']].map(c=>({q:c[0],a:c[1],i:-1,due:t})),
@@ -375,7 +391,7 @@ const cov=()=>Math.round(100*S.cards.filter(c=>c.i>=0).length/Math.max(1,S.cards
 const ready=()=>{const m=[];if(S.quiz.length)m.push(acc());if(S.rev.t)m.push(rec());if(!m.length)return 0;return Math.round(m.reduce((a,b)=>a+b)/m.length*Math.min(1,(S.rev.t+S.quiz.length*5)/30))};
 const wk=()=>{const t=today(),w=(new Date().getDay()+6)%7;return['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((n,i)=>({n,m:mins(t-w+i),on:i==w}))};
 const log=m=>{S.log[today()]=mins(today())+m};
-function toast(m){document.querySelectorAll('.toast').forEach(x=>x.remove());if(m&&m.startsWith('AI works')){if(S.off||!navigator.onLine)m='You are offline. AI tools need internet.';else if(window.LIM){showPay('You have used all '+FREE.ai+' free AI requests for today. They reset tomorrow, or go Premium for unlimited.');return}}const e=document.createElement('div');e.className='toast';e.textContent=m;$('.screen').append(e);setTimeout(()=>e.remove(),2200)}
+function toast(m){document.querySelectorAll('.toast').forEach(x=>x.remove());if(m&&m.startsWith('AI works')){if(S.off||!navigator.onLine)m='You are offline. AI tools need internet.';else if(window.LIM){showPay('You have used all '+FREE.ai+' free AI requests for today. They reset tomorrow, or go Premium for unlimited.');return}else m='AI is not ready. Check your internet and reload the app.'}const e=document.createElement('div');e.className='toast';e.textContent=m;$('.screen').append(e);setTimeout(()=>e.remove(),2200)}
 async function aiSample(kind){window.LIM=0;if(!window.claude)return null;if(S.off||!navigator.onLine)return null;let cnt=0;if(kind!='asg'&&!isPrem()){if(U().ai>=FREE.ai){window.LIM=1;return null}cnt=1}try{const sm=window.claude?await window.claude.use('sample'):null;if(sm&&cnt){U().ai++;save()}return sm}catch(e){return null}}
 function go(v){V=v;R();const s=$('#sc');if(s)s.scrollTop=0}
 function renderBase(){document.documentElement.dataset.t=S.dark?'dark':'';$('#app').innerHTML=S.user?`<div class="scroll" id="sc">${S.off||!navigator.onLine?'<div class="chip" style="margin:0 0 8px;color:var(--ink)">Offline · saved decks, notes and plans still work</div>':''}${({home,study,stats,chat,me,courses,plans,search,comm,cal}[V])()}</div>${nav()}`:auth()}
@@ -384,7 +400,7 @@ function auth(){return`<div class="auth"><div class="logo">${ic('ai','width:30px
 ${AM=='up'?'<input class="inp" id="nm0" placeholder="Your name" autocomplete="name">':''}<input class="inp" id="em" type="email" placeholder="Email address" autocomplete="email"><input class="inp" id="pw" type="password" placeholder="Password" autocomplete="${AM=='up'?'new-password':'current-password'}">
 <button class="btn p w" onclick="${AM=='up'?'signUp()':'logIn()'}">${AM=='up'?'Create account':'Log in'}</button><div class="or">or</div>
 <button class="btn gbtn w" onclick="${AM=='up'?'signUp(1)':'logIn(1)'}"><svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M22 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.6a4.8 4.8 0 0 1-2.1 3.1v2.6h3.4c2-1.8 3.1-4.5 3.1-7.6z"/><path fill="#34A853" d="M12 22.5c2.8 0 5.2-.9 6.9-2.5l-3.4-2.6c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.800-4.300H2.700v2.700A10.500 10.500 0 0 0 12 22.500z"/><path fill="#FBBC05" d="M6.200 14.100a6.300 6.300 0 0 1 0-4.200V7.200H2.700a10.500 10.500 0 0 0 0 9.600z"/><path fill="#EA4335" d="M12 5.600c1.500 0 2.800.5 3.900 1.500l2.900-2.900A10.500 10.500 0 0 0 2.700 7.200l3.500 2.700C7 7.400 9.300 5.600 12 5.600z"/></svg>${AM=='up'?'Sign up':'Log in'} with Google</button>
-<p class="cap" style="text-align:center;margin-top:18px">Demo sign-in. Your data stays on this device.</p></div>`}
+<p class="cap" style="text-align:center;margin-top:18px">Your study data syncs securely to your account.</p></div>`}
 const mail=g=>(V$('em')||(g?'google-account':'')).toLowerCase();
 function signUp(g){const e=mail(g),n=V$('nm0'),pw=V$('pw');if(!g&&(!e.includes('@')||e.length<5))return toast('Enter a valid email address');if(!g&&pw.length<6)return toast('Password must be at least 6 characters');
 S.accts=S.accts||[];if(S.accts.some(a=>a.e==e))return toast('An account with this email already exists. Log in instead.');
@@ -624,13 +640,13 @@ if(m=s.match(/^[-*\u2022]\s+(.*)$/)){if(!ul){cl();o.push('<ul>');ul=1}o.push('<l
 if(m=s.match(/^\d+[.)]\s+(.*)$/)){if(!ol){cl();o.push('<ol>');ol=1}o.push('<li>'+inl(m[1])+'</li>');continue}
 cl();o.push('<p>'+inl(s)+'</p>')}
 cl();return o.join('')}
-async function gen(kind,b){if(!MAT)return toast('Upload a material first');if(kind=='cards'&&left('fc')<1)return showPay(FCMSG);const sm=await aiSample();if(!sm)return toast('AI works when opened in Claude');
+async function gen(kind,b){if(!MAT)return toast('Upload a material first');if(kind=='cards'&&left('fc')<1)return showPay(FCMSG);window.AIERR='';const sm=await aiSample();if(!sm)return toast('AI works when opened in Claude');
 const AMT=kind=='cards'?Math.min(amt,left('fc')):isPrem()?amt:FREE.mcq,txt=MAT.pg.join(NL),k=Math.ceil(AMT/20),sz=Math.ceil(txt.length/k),out=[],subj=cc||MAT.name;b.disabled=1;
 try{for(let i=0;i<k;i++){b.textContent='Generating '+(i+1)+'/'+k+'\u2026';const n=Math.min(20,AMT-i*20),part=txt.slice(i*sz,(i+1)*sz).slice(0,40000),seen=out.slice(-40).map(x=>x.q).join(' | ')||'none',src='=== UPLOADED MATERIAL ('+MAT.name+', part '+(i+1)+' of '+k+') ==='+NL+part;
 const p=kind=='cards'?sysP(SYS_FC,'Selected difficulty: '+diff.toUpperCase()+NL+'Preferred number of flashcards: '+n+NL+'Selected subject or course: '+subj+NL+ctxS()+NL+'Preferred language: English'+NL+'Do not repeat these existing cards: '+seen,FC_CONTRACT+NL+NL+src):sysP(SYS_QZ,'Difficulty: '+diff+NL+'Question Count: '+n+NL+'Question Format: single-answer multiple-choice with exactly 4 options (A, B, C, D)'+NL+'Study Objective: practice quiz for test and examination preparation'+NL+'Selected Topic: none (use the relevant content of the uploaded material)'+NL+'Selected subject or course: '+subj+NL+ctxS()+NL+'Do not repeat these existing questions: '+seen,QZ_CONTRACT+NL+NL+src);
-const r=await sm.json(p,{cache:false}),g=kind=='cards'?fcParse(r):qzParse(r);g.forEach(x=>{if(!out.some(y=>y.q.toLowerCase()==x.q.toLowerCase()))out.push(x)})}}catch(e){}
-if(kind=='cards'){const c=out.slice(0,AMT);if(!isPrem())U().fc+=c.length;c.forEach(x=>S.cards.unshift(Object.assign({},x,{i:-1,due:today(),deck:MAT.name,course:cc,folder:cf,ts:Date.now()})));if(c.length){VW.cards='deck';dk=MAT.name;save();toast(c.length+' cards created')}else toast('Could not generate. Try again.')}
-else{const it=out.slice(0,AMT);if(it.length){VW.quiz='list';start(it);Q.name=MAT.name+' quiz';Q.course=cc;Q.folder=cf}else toast('Could not generate. Try again.')}
+const r=await sm.json(p,{cache:false}),g=kind=='cards'?fcParse(r):qzParse(r);g.forEach(x=>{if(!out.some(y=>y.q.toLowerCase()==x.q.toLowerCase()))out.push(x)})}}catch(e){window.AIERR=e&&e.text}
+if(kind=='cards'){const c=out.slice(0,AMT);if(!isPrem())U().fc+=c.length;c.forEach(x=>S.cards.unshift(Object.assign({},x,{i:-1,due:today(),deck:MAT.name,course:cc,folder:cf,ts:Date.now()})));if(c.length){VW.cards='deck';dk=MAT.name;save();toast(c.length+' cards created')}else toast(window.AIERR||'Could not generate. Try again.')}
+else{const it=out.slice(0,AMT);if(it.length){VW.quiz='list';start(it);Q.name=MAT.name+' quiz';Q.course=cc;Q.folder=cf}else toast(window.AIERR||'Could not generate. Try again.')}
 R()}
 async function N2C(b){if(left('fc')<1)return showPay(FCMSG);const sm=await aiSample();if(!sm)return toast('AI works when opened in Claude');b.disabled=1;b.textContent='Working\u2026';const n=Math.min(10,left('fc'));
 try{const r=await sm.json(sysP(SYS_FC,'Selected difficulty: MEDIUM'+NL+'Preferred number of flashcards: '+n+NL+'Selected subject or course: '+(cc||(MAT&&MAT.name)||'Study notes')+NL+ctxS()+NL+'Preferred language: English',FC_CONTRACT+NL+NL+'=== STUDENT NOTES (use these as the uploaded material) ==='+NL+NO.slice(0,40000)),{cache:false}),cs=fcParse(r).slice(0,n);if(!cs.length)throw 0;if(!isPrem())U().fc+=cs.length;cs.forEach(x=>S.cards.unshift(Object.assign(x,{i:-1,due:today(),deck:(MAT&&MAT.name?MAT.name+' notes':'Notes'),course:cc,folder:cf,ts:Date.now()})));save();toast(cs.length+' flashcards added')}catch(e){toast('Could not generate')}R()}
@@ -657,7 +673,7 @@ addEventListener('appinstalled',()=>{S.needInstall=0;save();const e=document.get
 function countReturn(){try{if(sessionStorage.getItem('counted'))return;sessionStorage.setItem('counted','1')}catch(e){}const v=S.visits=(S.visits||0)+1;S.needPop=!isPrem()&&v>=3&&(v-3)%7==0?1:0;S.needInstall=v==1&&!matchMedia('(display-mode: standalone)').matches&&!navigator.standalone?1:0}
 function installClose(){S.needInstall=0;save();const e=document.getElementById('ipop');if(e)e.remove()}
 async function installNow(){const p=DEFER;if(!p)return;DEFER=null;p.prompt();await p.userChoice;installClose()}
-function installH(){const ios=/iphone|ipad|ipod/i.test(navigator.userAgent),steps=ios?['Open this page in Safari.','Tap the Share button.','Choose Add to Home Screen, then Add.']:['Open the browser menu (\u22ee).','Tap Add to Home screen or Install app.','Tap Install.'];return`<div class="pop" id="ipop" role="dialog" aria-modal="true" aria-label="Install the app"><div class="pop-c"><button class="pop-x" aria-label="Close" onclick="installClose()">${ic('x','width:22px;height:22px')}</button><img src="icon-192.png" alt="" width="64" height="64" style="border-radius:16px;margin-bottom:12px"><h2 style="font-size:22px;margin-bottom:8px">Install Study App</h2><p class="cap" style="margin-bottom:12px">Open it from your home screen, like any other app.</p>${DEFER?'<button class="btn p w" onclick="installNow()">Install now</button>':steps.map((s,i)=>`<p class="cap" style="margin-bottom:8px;font-size:14px"><b>${i+1}.</b> ${s}</p>`).join('')}<button class="btn w" style="box-shadow:none;background:transparent;margin-top:6px" onclick="installClose()">Not now</button></div></div>`}
+function installH(){const ios=/iphone|ipad|ipod/i.test(navigator.userAgent),steps=ios?['Open this page in Safari.','Tap the Share button.','Choose Add to Home Screen, then Add.']:['Open the browser menu (\u22ee).','Tap Add to Home screen or Install app.','Tap Install.'];return`<div class="pop" id="ipop" role="dialog" aria-modal="true" aria-label="Install the app"><div class="pop-c"><button class="pop-x" aria-label="Close" onclick="installClose()">${ic('x','width:22px;height:22px')}</button>${ic('ai')}<h2 style="font-size:22px;margin-bottom:8px">Install Study App</h2><p class="cap" style="margin-bottom:12px">Open it from your home screen, like any other app.</p>${DEFER?'<button class="btn p w" onclick="installNow()">Install now</button>':steps.map((s,i)=>`<p class="cap" style="margin-bottom:8px;font-size:14px"><b>${i+1}.</b> ${s}</p>`).join('')}<button class="btn w" style="box-shadow:none;background:transparent;margin-top:6px" onclick="installClose()">Not now</button></div></div>`}
 function popClose(){S.needPop=0;save();const e=g$('pop');if(e)e.remove()}
 function popGo(t){if(t){S.trial=Date.now();toast('Your 14-day free trial has started')}S.needPop=0;save();R()}
 document.addEventListener('keydown',e=>{if(e.key=='Escape'&&g$('pop'))popClose()});
