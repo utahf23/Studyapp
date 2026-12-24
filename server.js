@@ -57,13 +57,33 @@ function base64UrlToBuffer(str) {
   return Buffer.from(padded, 'base64');
 }
 
-async function verifyFirebaseToken(req) {
-  if (!firebaseProjectId) return null;
+function extractFirebaseToken(req) {
+  const customHeader = req.headers['x-firebase-token'];
+  if (typeof customHeader === 'string' && customHeader.trim()) {
+    return customHeader.trim();
+  }
   const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return '';
+}
+
+async function verifyFirebaseToken(req) {
+  if (!firebaseProjectId) {
+    console.warn('Auth check skipped: missing firebaseProjectId');
+    return null;
+  }
+  const token = extractFirebaseToken(req);
+  if (!token) {
+    console.warn('Auth check failed: missing token header');
+    return null;
+  }
   const parts = token.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) {
+    console.warn('Auth check failed: malformed token');
+    return null;
+  }
 
   try {
     const header = JSON.parse(base64UrlToBuffer(parts[0]).toString('utf8'));
@@ -78,9 +98,18 @@ async function verifyFirebaseToken(req) {
       claims.iss !== `https://securetoken.google.com/${firebaseProjectId}` ||
       !claims.sub ||
       typeof claims.sub !== 'string' ||
-      typeof claims.exp !== 'number' ||
-      claims.exp <= nowSec
+      typeof claims.exp !== 'number'
     ) {
+      console.warn('Auth check failed: invalid claims', {
+        alg: header.alg,
+        audMatch: claims.aud === firebaseProjectId,
+        issMatch: claims.iss === `https://securetoken.google.com/${firebaseProjectId}`,
+        hasSub: Boolean(claims.sub),
+      });
+      return null;
+    }
+    if (claims.exp <= nowSec) {
+      console.warn('Auth check failed: token expired');
       return null;
     }
 
@@ -90,19 +119,26 @@ async function verifyFirebaseToken(req) {
       keys = await getFirebaseJwks(true);
       jwk = keys.find(k => k.kid === header.kid);
     }
-    if (!jwk) return null;
+    if (!jwk) {
+      console.warn('Auth check failed: signing key not found');
+      return null;
+    }
 
     const publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
     const data = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
     const valid = crypto.verify('RSA-SHA256', data, publicKey, sig);
-    if (!valid) return null;
+    if (!valid) {
+      console.warn('Auth check failed: invalid signature');
+      return null;
+    }
 
     return {
       uid: claims.sub,
       email: typeof claims.email === 'string' ? claims.email.toLowerCase() : '',
       emailVerified: Boolean(claims.email_verified),
     };
-  } catch {
+  } catch (err) {
+    console.warn('Auth check error:', err?.message || err);
     return null;
   }
 }
@@ -248,11 +284,21 @@ app.post('/api/ai', async (req, res) => {
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
+      res.write(': ok\n\n');
 
       const stream = await ai.interactions.create({ ...params, stream: true });
+      let emitted = 0;
       for await (const event of stream) {
         if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
+          emitted++;
           res.write(`data: ${JSON.stringify({ text: event.delta.text })}\n\n`);
+        }
+      }
+      if (!emitted) {
+        // Fallback once to non-streaming if stream produced no text deltas
+        const retry = await ai.interactions.create(params);
+        if (retry.output_text) {
+          res.write(`data: ${JSON.stringify({ text: retry.output_text })}\n\n`);
         }
       }
       res.write('data: [DONE]\n\n');
@@ -490,11 +536,35 @@ app.use(
   })
 );
 
+// Return JSON (never index.html) for unknown/unsupported /api/* requests.
+app.use('/api', (req, res) => {
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  if (req.path === '/ai' && req.method !== 'POST') {
+    return res.status(405).json({ code: 'error', error: 'Use POST /api/ai.' });
+  }
+  return res.status(404).json({ code: 'error', error: 'API endpoint not found.' });
+});
+
 app.use((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return res.status(404).end();
   }
   res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+// JSON error handler for body-parser / unexpected Express errors on /api/*
+app.use((err, req, res, _next) => {
+  console.error('Express error:', err?.type || err?.message || err);
+  if (req.path.startsWith('/api/')) {
+    if (err?.type === 'entity.too.large') {
+      return res.status(413).json({ code: 'error', error: 'Request is too large. Try a smaller image or shorter text.' });
+    }
+    if (err?.type === 'entity.parse.failed') {
+      return res.status(400).json({ code: 'error', error: 'Invalid request format.' });
+    }
+    return res.status(500).json({ code: 'error', error: 'AI server error. Please try again.' });
+  }
+  return res.status(500).send('Server error');
 });
 
 app.listen(PORT, HOST, () => {

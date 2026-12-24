@@ -642,27 +642,28 @@ async function sample(input, opts) {
       ? await Promise.all(opts.images.map(fileToPayload))
       : undefined;
   const wantStream = !opts.json && typeof opts.onText === "function";
-  const body = JSON.stringify({
-    input,
-    images,
-    json: Boolean(opts.json),
-    stream: wantStream,
-    chatMode: Boolean(opts.chatMode),
-  });
 
-  const doFetch = async forceRefresh => {
+  const makeFetch = async (useStream, forceRefresh) => {
     let token;
     try {
       token = await user.getIdToken(forceRefresh);
     } catch {
-      throw { code: "auth", text: "Session expired. Please log in again." };
+      throw { code: "auth", text: "Session expired. Please sign out and log back in." };
     }
+    const body = JSON.stringify({
+      input,
+      images,
+      json: Boolean(opts.json),
+      stream: Boolean(useStream),
+      chatMode: Boolean(opts.chatMode),
+    });
     try {
       return await fetch("/api/ai", {
         method: "POST",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer " + token,
+          "X-Firebase-Token": token,
         },
         body,
       });
@@ -671,20 +672,65 @@ async function sample(input, opts) {
     }
   };
 
-  let res = await doFetch(false);
+  const readHttpError = async res => {
+    const raw = await res.text().catch(() => "");
+    let errBody = {};
+    try {
+      errBody = raw ? JSON.parse(raw) : {};
+    } catch {}
+    const statusMsg =
+      res.status === 401
+        ? "Your session expired. Please sign out and log back in."
+        : res.status === 403
+          ? "Request blocked (HTTP 403). Reload the app and try again."
+          : res.status === 404
+            ? "AI endpoint not found (HTTP 404). Make sure you are on the latest live app URL."
+            : res.status === 405
+              ? "AI request method blocked (HTTP 405)."
+              : res.status === 413
+                ? "Your message or image is too large. Try a smaller file."
+                : res.status === 429
+                  ? "Too many requests right now. Please wait a moment and try again."
+                  : res.status >= 500
+                    ? `AI server error (HTTP ${res.status}). Please try again.`
+                    : `AI request failed (HTTP ${res.status}). Please try again.`;
+    console.error("AI HTTP error:", res.status, res.headers.get("content-type"), raw.slice(0, 240));
+    return {
+      code: errBody.code || (res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error"),
+      text: errBody.error || statusMsg,
+    };
+  };
+
+  const tryNonStream = async forceRefresh => {
+    const r = await makeFetch(false, forceRefresh);
+    if (!r.ok) throw await readHttpError(r);
+    const ct = r.headers.get("content-type") || "";
+    if (!ct.includes("application/json")) {
+      const raw = await r.text().catch(() => "");
+      console.error("AI non-JSON 200 response:", ct, raw.slice(0, 240));
+      throw { code: "error", text: "Received an unexpected response from the server. Reload the app and try again." };
+    }
+    const data = await r.json().catch(() => ({}));
+    const text = data.text || "";
+    if (text && typeof opts.onText === "function") opts.onText({ text });
+    return { text };
+  };
+
+  let res = await makeFetch(wantStream, false);
   if (res.status === 401) {
-    res = await doFetch(true);
+    res = await makeFetch(wantStream, true);
   }
 
   if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw {
-      code: errBody.code || (res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error"),
-      text: errBody.error || "Something went wrong. Try again.",
-    };
+    // If streaming itself failed with a gateway/server error, try once without streaming.
+    if (wantStream && res.status >= 500) {
+      return await tryNonStream(false);
+    }
+    throw await readHttpError(res);
   }
 
-  if (wantStream && res.body) {
+  const contentType = res.headers.get("content-type") || "";
+  if (wantStream && res.body && contentType.includes("text/event-stream")) {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -707,20 +753,41 @@ async function sample(input, opts) {
       }
     };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-      for (const line of lines) handleLine(line);
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) handleLine(line);
+      }
+      if (buffer.trim()) handleLine(buffer.trim());
+    } catch (err) {
+      if (err && err.code && err.text) throw err;
+      if (!fullText) return await tryNonStream(false);
     }
-    if (buffer.trim()) handleLine(buffer.trim());
+
+    if (!fullText) {
+      return await tryNonStream(false);
+    }
     return { text: fullText };
   }
 
+  if (wantStream && !contentType.includes("application/json")) {
+    return await tryNonStream(false);
+  }
+
+  if (!contentType.includes("application/json")) {
+    const raw = await res.text().catch(() => "");
+    console.error("AI non-JSON 200 response:", contentType, raw.slice(0, 240));
+    throw { code: "error", text: "Received an unexpected response from the server. Reload the app and try again." };
+  }
+
   const data = await res.json().catch(() => ({}));
-  return { text: data.text || "" };
+  const text = data.text || "";
+  if (text && typeof opts.onText === "function") opts.onText({ text });
+  return { text };
 }
 
 sample.json = async (input, opts) => {
@@ -758,10 +825,15 @@ window.ytFind = async function (q, excludeIds) {
     if (typeof auth.authStateReady === "function") await auth.authStateReady();
     const user = auth.currentUser;
     if (!user) return null;
-    const token = await user.getIdToken();
-    const res = await fetch("/api/youtube/search?q=" + encodeURIComponent(String(q).trim()), {
-      headers: { Authorization: "Bearer " + token },
-    });
+    const doYt = async refresh => {
+      const token = await user.getIdToken(refresh);
+      return fetch("/api/youtube/search?q=" + encodeURIComponent(String(q).trim()), {
+        credentials: "same-origin",
+        headers: { "X-Firebase-Token": token },
+      });
+    };
+    let res = await doYt(false);
+    if (res.status === 401) res = await doYt(true);
     if (!res.ok) return null;
     const list = await res.json();
     if (!Array.isArray(list) || !list.length) return null;
@@ -780,10 +852,15 @@ window.ytCheck = async function (id) {
     if (typeof auth.authStateReady === "function") await auth.authStateReady();
     const user = auth.currentUser;
     if (!user) return undefined;
-    const token = await user.getIdToken();
-    const res = await fetch("/api/youtube/oembed?id=" + encodeURIComponent(id), {
-      headers: { Authorization: "Bearer " + token },
-    });
+    const doOe = async refresh => {
+      const token = await user.getIdToken(refresh);
+      return fetch("/api/youtube/oembed?id=" + encodeURIComponent(id), {
+        credentials: "same-origin",
+        headers: { "X-Firebase-Token": token },
+      });
+    };
+    let res = await doOe(false);
+    if (res.status === 401) res = await doOe(true);
     if (res.status === 404) return null;
     if (!res.ok) return undefined;
     const j = await res.json();
