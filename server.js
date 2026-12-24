@@ -125,14 +125,14 @@ function formatErrorResponse(err) {
   return { status: status >= 400 && status < 600 ? status : 500, code: 'error', error: 'AI request failed. Please try again.' };
 }
 
-function buildInteractionInput(rawInput, rawImages) {
+function buildInteractionInput(rawInput, rawImages, chatMode) {
   let promptText = '';
   let isChat = false;
 
   if (typeof rawInput === 'string') {
     promptText = rawInput.slice(0, 180000);
   } else if (Array.isArray(rawInput)) {
-    isChat = rawInput.length > 1;
+    isChat = Boolean(chatMode) && rawInput.length > 0;
     const cleaned = rawInput
       .filter(m => m && typeof m.content === 'string' && m.content.trim())
       .slice(-30)
@@ -160,6 +160,7 @@ function buildInteractionInput(rawInput, rawImages) {
   }
 
   const validImages = [];
+  let rejectedImages = 0;
   if (Array.isArray(rawImages)) {
     for (const img of rawImages.slice(0, 5)) {
       if (
@@ -175,7 +176,12 @@ function buildInteractionInput(rawInput, rawImages) {
           mime_type: img.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : img.mimeType.toLowerCase(),
           data: img.data,
         });
+      } else if (img) {
+        rejectedImages++;
       }
+    }
+    if (rawImages.length > 0 && validImages.length === 0 && rejectedImages > 0) {
+      return { error: 'Unsupported or oversized image. Try a smaller JPG, PNG, or WebP photo.' };
     }
   }
 
@@ -211,7 +217,8 @@ app.post('/api/ai', async (req, res) => {
     });
   }
 
-  const built = buildInteractionInput(req.body?.input, req.body?.images);
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const built = buildInteractionInput(body.input, body.images, body.chatMode);
   if (built.error) {
     return res.status(400).json({ code: 'error', error: built.error });
   }

@@ -135,6 +135,7 @@ function authMsg(e) {
 }
 
 /* ---------- Login / Signup / Sign Out ---------- */
+window.__fbAuthReady = true;
 let pendingName = "";
 
 async function googleIn() {
@@ -281,7 +282,7 @@ async function afterPayment() {
   history.replaceState(null, "", location.pathname);
   let j = first;
   for (let i = 0; i < 6; i++) {
-    if (j && j.refs.includes(ref)) return say("Payment confirmed. Premium is active.");
+    if (j && Array.isArray(j.refs) && j.refs.includes(ref)) return say("Payment confirmed. Premium is active.");
     await new Promise(r => setTimeout(r, 5000));
     j = await refreshPlan();
   }
@@ -487,8 +488,47 @@ onAuthStateChanged(auth, async user => {
       stateDocExists = true;
       stateDocHasOwner = typeof data.ownerId === "string" && data.ownerId.length > 0;
       if (data.json) {
-        S = JSON.parse(data.json);
-        if (keepLib) S.lib = keepLib;
+        const parsed = JSON.parse(data.json);
+        if (parsed && typeof parsed === "object") {
+          S = Object.assign(
+            {
+              user: 1,
+              name: "",
+              les: 0,
+              rev: { g: 0, t: 0 },
+              quiz: [],
+              log: {},
+              cards: [],
+              tasks: [],
+              notes: [],
+              qh: [],
+              courses: [],
+              revlog: [],
+              miss: [],
+              exams: [],
+              asg: [],
+              vids: {},
+              friends: [],
+              rooms: [],
+              journal: [],
+              v2: 1,
+              v3: 1,
+              v4: 1,
+              v5: 1,
+            },
+            parsed
+          );
+          if (!S.rev || typeof S.rev !== "object") S.rev = { g: 0, t: 0 };
+          if (!S.log || typeof S.log !== "object") S.log = {};
+          if (!Array.isArray(S.cards)) S.cards = [];
+          if (!Array.isArray(S.tasks)) S.tasks = [];
+          if (!Array.isArray(S.quiz)) S.quiz = [];
+          if (!Array.isArray(S.notes)) S.notes = [];
+          if (!Array.isArray(S.qh)) S.qh = [];
+          if (!Array.isArray(S.courses)) S.courses = [];
+          if (!Array.isArray(S.revlog)) S.revlog = [];
+          if (keepLib) S.lib = keepLib;
+        }
       }
     } else {
       stateDocExists = false;
@@ -505,7 +545,8 @@ onAuthStateChanged(auth, async user => {
 
   const em = user.email || "";
   const nice = em ? em.split("@")[0] : "Student";
-  S.name = user.displayName || pendingName || S.name || nice[0].toUpperCase() + nice.slice(1);
+  const fallbackName = nice ? nice[0].toUpperCase() + nice.slice(1) : "Student";
+  S.name = user.displayName || pendingName || S.name || fallbackName;
   S.user = 1;
   S.acct = em || user.uid;
   pendingName = "";
@@ -520,18 +561,67 @@ onAuthStateChanged(auth, async user => {
 });
 }
 
+window.syncUserProfile = () => {
+  if (auth && auth.currentUser) syncProfile(auth.currentUser);
+};
+window.pushStateNow = async () => {
+  try {
+    await ensureFirebase();
+    if (auth && auth.currentUser && cloudReady) return await pushNow();
+  } catch {}
+  return false;
+};
+
 /* ---------- Server-Side Gemini AI (replaces Firebase AI client calls) ---------- */
-function fileToPayload(file) {
+function readAsDataUrl(file) {
   return new Promise((res, rej) => {
     const r = new FileReader();
-    r.onload = () =>
-      res({
-        data: String(r.result).split(",")[1] || "",
-        mimeType: file.type || "image/jpeg",
-      });
+    r.onload = () => res(String(r.result || ""));
     r.onerror = () => rej(new Error("read failed"));
     r.readAsDataURL(file);
   });
+}
+
+function guessImageMime(file) {
+  const t = String(file.type || "").toLowerCase();
+  if (/^image\/(jpeg|jpg|png|webp|gif)$/.test(t)) return t === "image/jpg" ? "image/jpeg" : t;
+  const n = String(file.name || "").toLowerCase();
+  if (n.endsWith(".png")) return "image/png";
+  if (n.endsWith(".webp")) return "image/webp";
+  if (n.endsWith(".gif")) return "image/gif";
+  return "image/jpeg";
+}
+
+async function fileToPayload(file) {
+  const mime = guessImageMime(file);
+  const rawUrl = await readAsDataUrl(file);
+  const rawData = rawUrl.split(",")[1] || "";
+  // Resize/compress large photos or unusual formats so they always upload cleanly.
+  const needsCompress =
+    rawData.length > 2_000_000 ||
+    !/^image\/(jpeg|jpg|png|webp|gif)$/i.test(String(file.type || ""));
+  if (needsCompress && typeof createImageBitmap === "function") {
+    try {
+      const bmp = await createImageBitmap(file);
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      if (bmp.close) bmp.close();
+      const outUrl = canvas.toDataURL("image/jpeg", 0.85);
+      const outData = outUrl.split(",")[1] || "";
+      if (outData) return { data: outData, mimeType: "image/jpeg" };
+    } catch {}
+  }
+  if (!rawData || rawData.length > 8_000_000) {
+    throw { code: "error", text: "Image is too large. Try a smaller photo." };
+  }
+  return { data: rawData, mimeType: mime };
 }
 
 async function sample(input, opts) {
@@ -547,25 +637,38 @@ async function sample(input, opts) {
   const user = auth.currentUser;
   if (!user) throw { code: "auth", text: "Please log in to use AI." };
 
-  const images = opts.images && opts.images.length ? await Promise.all(opts.images.map(fileToPayload)) : undefined;
+  const images =
+    opts.images && opts.images.length
+      ? await Promise.all(opts.images.map(fileToPayload))
+      : undefined;
   const wantStream = !opts.json && typeof opts.onText === "function";
   const body = JSON.stringify({
     input,
     images,
     json: Boolean(opts.json),
     stream: wantStream,
+    chatMode: Boolean(opts.chatMode),
   });
 
   const doFetch = async forceRefresh => {
-    const token = await user.getIdToken(forceRefresh);
-    return fetch("/api/ai", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token,
-      },
-      body,
-    });
+    let token;
+    try {
+      token = await user.getIdToken(forceRefresh);
+    } catch {
+      throw { code: "auth", text: "Session expired. Please log in again." };
+    }
+    try {
+      return await fetch("/api/ai", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+        },
+        body,
+      });
+    } catch {
+      throw { code: "error", text: "Network error. Check your internet connection and try again." };
+    }
   };
 
   let res = await doFetch(false);
