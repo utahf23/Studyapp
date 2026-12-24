@@ -518,23 +518,31 @@ async function sample(input, opts) {
   const user = auth.currentUser;
   if (!user) throw { code: "auth", text: "Please log in to use AI." };
 
-  const token = await user.getIdToken();
   const images = opts.images && opts.images.length ? await Promise.all(opts.images.map(fileToPayload)) : undefined;
   const wantStream = !opts.json && typeof opts.onText === "function";
-
-  const res = await fetch("/api/ai", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + token,
-    },
-    body: JSON.stringify({
-      input,
-      images,
-      json: Boolean(opts.json),
-      stream: wantStream,
-    }),
+  const body = JSON.stringify({
+    input,
+    images,
+    json: Boolean(opts.json),
+    stream: wantStream,
   });
+
+  const doFetch = async forceRefresh => {
+    const token = await user.getIdToken(forceRefresh);
+    return fetch("/api/ai", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+      body,
+    });
+  };
+
+  let res = await doFetch(false);
+  if (res.status === 401) {
+    res = await doFetch(true);
+  }
 
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
@@ -550,29 +558,32 @@ async function sample(input, opts) {
     let buffer = "";
     let fullText = "";
 
+    const handleLine = line => {
+      if (!line.startsWith("data: ")) return;
+      const payload = line.slice(6).trim();
+      if (!payload || payload === "[DONE]") return;
+      let evt;
+      try {
+        evt = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      if (evt.error) throw { code: evt.code || "error", text: evt.error };
+      if (evt.text) {
+        fullText += evt.text;
+        opts.onText({ text: fullText });
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue;
-        const payload = line.slice(6).trim();
-        if (payload === "[DONE]") continue;
-        try {
-          const evt = JSON.parse(payload);
-          if (evt.error) throw { code: evt.code || "error", text: evt.error };
-          if (evt.text) {
-            fullText += evt.text;
-            opts.onText({ text: fullText });
-          }
-        } catch (e) {
-          if (e && e.text) throw e;
-        }
-      }
+      for (const line of lines) handleLine(line);
     }
+    if (buffer.trim()) handleLine(buffer.trim());
     return { text: fullText };
   }
 
@@ -586,6 +597,19 @@ sample.json = async (input, opts) => {
   try {
     return JSON.parse(cleaned);
   } catch {
+    // Fallback: extract outer JSON array or object if wrapped in commentary
+    const arrStart = cleaned.indexOf("[");
+    const arrEnd = cleaned.lastIndexOf("]");
+    const objStart = cleaned.indexOf("{");
+    const objEnd = cleaned.lastIndexOf("}");
+    const candidates = [];
+    if (arrStart !== -1 && arrEnd > arrStart) candidates.push(cleaned.slice(arrStart, arrEnd + 1));
+    if (objStart !== -1 && objEnd > objStart) candidates.push(cleaned.slice(objStart, objEnd + 1));
+    for (const c of candidates) {
+      try {
+        return JSON.parse(c);
+      } catch {}
+    }
     throw { code: "error", text: "The AI reply was incomplete. Try again." };
   }
 };

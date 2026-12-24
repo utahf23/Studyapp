@@ -18,11 +18,14 @@ try {
   console.warn('Could not read firebase-applet-config.json:', err.message);
 }
 
-const GEMINI_MODEL = 'gemini-helium';
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const ai = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        timeout: 60000,
+      },
     })
   : null;
 
@@ -36,10 +39,10 @@ app.use(express.json({ limit: '12mb' }));
 let jwkCache = { keys: null, expiresAt: 0 };
 const JWK_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 
-async function getFirebaseJwks() {
+async function getFirebaseJwks(forceRefresh = false) {
   const now = Date.now();
-  if (jwkCache.keys && now < jwkCache.expiresAt) return jwkCache.keys;
-  const res = await fetch(JWK_URL);
+  if (!forceRefresh && jwkCache.keys && now < jwkCache.expiresAt) return jwkCache.keys;
+  const res = await fetch(JWK_URL, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error('Failed to fetch Firebase signing keys.');
   const cc = res.headers.get('cache-control') || '';
   const maxAgeMatch = cc.match(/max-age=(\d+)/i);
@@ -81,8 +84,12 @@ async function verifyFirebaseToken(req) {
       return null;
     }
 
-    const keys = await getFirebaseJwks();
-    const jwk = keys.find(k => k.kid === header.kid);
+    let keys = await getFirebaseJwks(false);
+    let jwk = keys.find(k => k.kid === header.kid);
+    if (!jwk) {
+      keys = await getFirebaseJwks(true);
+      jwk = keys.find(k => k.kid === header.kid);
+    }
     if (!jwk) return null;
 
     const publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
@@ -123,7 +130,7 @@ function buildInteractionInput(rawInput, rawImages) {
   let isChat = false;
 
   if (typeof rawInput === 'string') {
-    promptText = rawInput.slice(0, 120000);
+    promptText = rawInput.slice(0, 180000);
   } else if (Array.isArray(rawInput)) {
     isChat = rawInput.length > 1;
     const cleaned = rawInput
@@ -131,7 +138,7 @@ function buildInteractionInput(rawInput, rawImages) {
       .slice(-30)
       .map(m => ({
         role: m.role === 'assistant' ? 'assistant' : 'user',
-        content: m.content.slice(0, 60000),
+        content: m.content.slice(0, 100000),
       }));
 
     if (cleaned.length === 1) {
@@ -232,6 +239,7 @@ app.post('/api/ai', async (req, res) => {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
 
       const stream = await ai.interactions.create({ ...params, stream: true });
