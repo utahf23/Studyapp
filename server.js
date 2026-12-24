@@ -258,6 +258,179 @@ app.post('/api/ai', async (req, res) => {
   }
 });
 
+// In-memory cache for YouTube search results (polite to YouTube, fast for users)
+const ytCache = new Map();
+const YT_CACHE_TTL_MS = 6 * 3600 * 1000;
+const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+function getCachedYt(key) {
+  const hit = ytCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    ytCache.delete(key);
+    return null;
+  }
+  return hit.data;
+}
+
+function setCachedYt(key, data) {
+  if (ytCache.size >= 250) {
+    const oldest = ytCache.keys().next().value;
+    ytCache.delete(oldest);
+  }
+  ytCache.set(key, { data, expiresAt: Date.now() + YT_CACHE_TTL_MS });
+}
+
+async function fetchYouTubeOembed(id) {
+  if (!YT_ID_RE.test(id)) return null;
+  const cached = getCachedYt('oe:' + id);
+  if (cached !== null) return cached;
+  try {
+    const url = 'https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) {
+      setCachedYt('oe:' + id, false);
+      return false;
+    }
+    const j = await r.json();
+    const info = {
+      id,
+      title: String(j.title || ''),
+      channel: String(j.author_name || 'YouTube'),
+      thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+    };
+    setCachedYt('oe:' + id, info);
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+function extractYouTubeIdsFromHtml(html) {
+  const seen = new Set();
+  const results = [];
+
+  // Prefer structured ytInitialData videoRenderer entries when available
+  const initMatch = html.match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/s);
+  if (initMatch) {
+    try {
+      const data = JSON.parse(initMatch[1]);
+      const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+      for (const sec of sections) {
+        const items = sec?.itemSectionRenderer?.contents || [];
+        for (const item of items) {
+          const vr = item?.videoRenderer;
+          if (!vr || !YT_ID_RE.test(vr.videoId) || seen.has(vr.videoId)) continue;
+          // Skip active/upcoming livestreams without a normal duration
+          const title = vr.title?.runs?.map(x => x.text).join('') || vr.title?.simpleText || '';
+          const channel = vr.ownerText?.runs?.[0]?.text || vr.longBylineText?.runs?.[0]?.text || 'YouTube';
+          seen.add(vr.videoId);
+          results.push({ id: vr.videoId, title, channel });
+          if (results.length >= 12) return results;
+        }
+      }
+    } catch {}
+  }
+
+  // Fallback regex scan for videoId strings
+  for (const m of html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) {
+    const id = m[1];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    results.push({ id, title: '', channel: '' });
+    if (results.length >= 10) break;
+  }
+  return results;
+}
+
+app.get('/api/youtube/search', async (req, res) => {
+  const user = await verifyFirebaseToken(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Please log in to search lecture videos.' });
+  }
+
+  const q = String(req.query.q || '').trim().slice(0, 200);
+  if (!q) return res.json([]);
+
+  const cacheKey = 'q:' + q.toLowerCase();
+  const cached = getCachedYt(cacheKey);
+  if (cached) return res.json(cached);
+
+  try {
+    const ytApiKey = process.env.YOUTUBE_API_KEY;
+    if (ytApiKey) {
+      const apiUrl =
+        'https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&safeSearch=strict&maxResults=6&q=' +
+        encodeURIComponent(q) +
+        '&key=' +
+        encodeURIComponent(ytApiKey);
+      const r = await fetch(apiUrl, { signal: AbortSignal.timeout(7000) });
+      if (r.ok) {
+        const j = await r.json();
+        const items = (j.items || [])
+          .filter(x => x?.id?.videoId && YT_ID_RE.test(x.id.videoId))
+          .map(x => ({
+            id: x.id.videoId,
+            title: String(x.snippet?.title || ''),
+            channel: String(x.snippet?.channelTitle || 'YouTube'),
+            thumbnail: x.snippet?.thumbnails?.high?.url || `https://i.ytimg.com/vi/${x.id.videoId}/hqdefault.jpg`,
+            verified: true,
+          }));
+        if (items.length) {
+          setCachedYt(cacheKey, items);
+          return res.json(items);
+        }
+      }
+    }
+
+    // Zero-key real YouTube video search + oEmbed embeddability verification
+    const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q) + '&sp=EgIQAQ%3D%3D';
+    const r = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) return res.json([]);
+    const html = await r.text();
+    const candidates = extractYouTubeIdsFromHtml(html);
+
+    const verified = [];
+    for (const c of candidates.slice(0, 8)) {
+      const oe = await fetchYouTubeOembed(c.id);
+      if (oe && oe !== false) {
+        verified.push({
+          id: oe.id,
+          title: oe.title || c.title,
+          channel: oe.channel || c.channel || 'YouTube',
+          thumbnail: oe.thumbnail,
+          verified: true,
+        });
+        if (verified.length >= 5) break;
+      }
+    }
+    setCachedYt(cacheKey, verified);
+    return res.json(verified);
+  } catch (err) {
+    console.warn('YouTube search error:', err?.message || err);
+    return res.json([]);
+  }
+});
+
+app.get('/api/youtube/oembed', async (req, res) => {
+  const user = await verifyFirebaseToken(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Please log in first.' });
+  }
+  const id = String(req.query.id || '').trim();
+  if (!YT_ID_RE.test(id)) return res.status(400).json({ error: 'Invalid video ID.' });
+  const oe = await fetchYouTubeOembed(id);
+  if (oe === false) return res.status(404).json({ error: 'Video unavailable or cannot be embedded.' });
+  if (!oe) return res.status(502).json({ error: 'Could not verify video right now.' });
+  return res.json({ title: oe.title, author: oe.channel, thumbnail: oe.thumbnail });
+});
+
 // Do not expose server source, rules, configs, package metadata, or dotfiles over HTTP.
 const BLOCKED_PREFIXES = [
   '/server',

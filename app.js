@@ -593,3 +593,41 @@ sample.json = async (input, opts) => {
 sample.limits = async () => ({ images: { maxCount: 5 } });
 
 window.claude = { use: async () => sample };
+
+/* ---------- Authenticated YouTube Lookup (for real streaming + thumbnails) ---------- */
+window.ytFind = async function (q, excludeIds) {
+  const user = auth.currentUser;
+  if (!user || !q) return null;
+  try {
+    const token = await user.getIdToken();
+    const res = await fetch("/api/youtube/search?q=" + encodeURIComponent(String(q).trim()), {
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (!res.ok) return null;
+    const list = await res.json();
+    if (!Array.isArray(list) || !list.length) return null;
+    const skip = excludeIds instanceof Set ? excludeIds : new Set();
+    const pick = list.find(x => x && /^[A-Za-z0-9_-]{11}$/.test(x.id) && !skip.has(x.id));
+    return pick || null;
+  } catch {
+    return null;
+  }
+};
+
+window.ytCheck = async function (id) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(String(id || ""))) return null;
+  const user = auth.currentUser;
+  if (!user) return undefined;
+  try {
+    const token = await user.getIdToken();
+    const res = await fetch("/api/youtube/oembed?id=" + encodeURIComponent(id), {
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) return undefined;
+    const j = await res.json();
+    return { title: j.title, author: j.author, thumbnail: j.thumbnail };
+  } catch {
+    return undefined;
+  }
+};
