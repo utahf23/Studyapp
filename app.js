@@ -2,7 +2,6 @@
 // Keeps index.html's UI untouched by overriding the app's runtime hooks.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
-import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app-check.js";
 import {
   getAuth,
   onAuthStateChanged,
@@ -24,27 +23,41 @@ import {
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 
-/* ---------- Load provisioned Firebase config ---------- */
-const cfgRes = await fetch("/firebase-applet-config.json", { cache: "no-store" });
-if (!cfgRes.ok) {
-  throw new Error("Could not load Firebase configuration.");
-}
-const firebaseConfig = await cfgRes.json();
-
-const app = initializeApp(firebaseConfig);
-
-// Only enable App Check when a site key matching this deployment is configured.
-if (firebaseConfig.recaptchaSiteKey) {
-  initializeAppCheck(app, {
-    provider: new ReCaptchaEnterpriseProvider(firebaseConfig.recaptchaSiteKey),
-    isTokenAutoRefreshEnabled: true,
-  });
-}
-
-const auth = getAuth(app);
-const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+/* ---------- Firebase handles (populated asynchronously so window.claude is ready immediately) ---------- */
+let firebaseConfig = null;
+let app = null;
+let auth = null;
+let db = null;
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
+
+let initError = null;
+let initPromise = null;
+
+async function ensureFirebase() {
+  if (auth && db) return { app, auth, db, firebaseConfig };
+  if (initError) throw initError;
+  if (!initPromise) {
+    initPromise = (async () => {
+      const cfgRes = await fetch("./firebase-applet-config.json", { cache: "no-store" });
+      if (!cfgRes.ok) {
+        throw new Error("Could not load Firebase configuration.");
+      }
+      firebaseConfig = await cfgRes.json();
+      app = initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      attachAuthListener();
+      testConnection();
+      return { app, auth, db, firebaseConfig };
+    })().catch(err => {
+      initError = err;
+      console.error("Firebase init failed:", err);
+      throw err;
+    });
+  }
+  return initPromise;
+}
 
 /* ---------- Structured Firestore Error Handling ---------- */
 const OperationType = {
@@ -79,6 +92,7 @@ function handleFirestoreError(error, operationType, path) {
 }
 
 async function testConnection() {
+  if (!db) return;
   try {
     await getDocFromServer(doc(db, "test", "connection"));
   } catch (error) {
@@ -87,7 +101,6 @@ async function testConnection() {
     }
   }
 }
-testConnection();
 
 /* ---------- Helpers ---------- */
 const LS_KEY = typeof K !== "undefined" && K ? K : "studyapp1";
@@ -126,6 +139,7 @@ let pendingName = "";
 
 async function googleIn() {
   try {
+    await ensureFirebase();
     await signInWithPopup(auth, googleProvider);
   } catch (e) {
     console.warn("Google sign-in error:", e?.code || e);
@@ -143,6 +157,7 @@ window.signUp = async function (g) {
   if (pw.length < 6) return say("Password must be at least 6 characters");
   pendingName = name;
   try {
+    await ensureFirebase();
     const cred = await createUserWithEmailAndPassword(auth, email, pw);
     if (name) {
       await updateProfile(cred.user, { displayName: name.slice(0, 100) }).catch(() => {});
@@ -164,6 +179,7 @@ window.logIn = async function (g) {
   if (!email) return say("Enter your email address");
   if (!pw) return say("Enter your password");
   try {
+    await ensureFirebase();
     await signInWithEmailAndPassword(auth, email, pw);
   } catch (e) {
     console.warn("Log-in error:", e?.code || e);
@@ -173,7 +189,8 @@ window.logIn = async function (g) {
 };
 
 window.resendVerification = async function () {
-  const u = auth.currentUser;
+  try { await ensureFirebase(); } catch {}
+  const u = auth && auth.currentUser;
   if (!u) return say("Please log in first.");
   if (u.emailVerified) return say("Your email is already verified.");
   try {
@@ -186,7 +203,8 @@ window.resendVerification = async function () {
 };
 
 window.appSignOut = async function () {
-  if (auth.currentUser && cloudReady && !(await pushNow()) && !forceOut) {
+  try { await ensureFirebase(); } catch {}
+  if (auth && auth.currentUser && cloudReady && !(await pushNow()) && !forceOut) {
     forceOut = true;
     return say("Backup failed. Tap Sign out again to leave anyway.");
   }
@@ -194,7 +212,7 @@ window.appSignOut = async function () {
   cloudReady = false;
   clearTimeout(syncTimer);
   try {
-    await signOut(auth);
+    if (auth) await signOut(auth);
   } catch {
     leaving = false;
     return say("Could not sign out. Try again.");
@@ -285,7 +303,8 @@ addEventListener("pageshow", () => {
   paying = false;
 });
 window.buySub = async function () {
-  const u = auth.currentUser;
+  try { await ensureFirebase(); } catch {}
+  const u = auth && auth.currentUser;
   if (isOwner(u)) return say("Your account already has every plan.");
   if (!u) return say("Please log in first.");
   if (!BILLING_URL) return say("Payments are not set up yet.");
@@ -377,7 +396,7 @@ async function syncProfile(user) {
 }
 
 async function pushNow() {
-  const u = auth.currentUser;
+  const u = auth && auth.currentUser;
   if (!u || !cloudReady || !navigator.onLine) return false;
   const path = statePath(u.uid);
   try {
@@ -435,6 +454,7 @@ addEventListener("visibilitychange", () => {
   if (document.hidden) pushNow();
 });
 
+function attachAuthListener() {
 onAuthStateChanged(auth, async user => {
   cloudReady = false;
   stateDocExists = false;
@@ -498,6 +518,7 @@ onAuthStateChanged(auth, async user => {
   syncProfile(user);
   afterPayment();
 });
+}
 
 /* ---------- Server-Side Gemini AI (replaces Firebase AI client calls) ---------- */
 function fileToPayload(file) {
@@ -515,6 +536,14 @@ function fileToPayload(file) {
 
 async function sample(input, opts) {
   opts = opts || {};
+  try {
+    await ensureFirebase();
+    if (typeof auth.authStateReady === "function") {
+      await auth.authStateReady();
+    }
+  } catch {
+    throw { code: "error", text: "Could not connect to authentication. Reload and try again." };
+  }
   const user = auth.currentUser;
   if (!user) throw { code: "auth", text: "Please log in to use AI." };
 
@@ -620,9 +649,12 @@ window.claude = { use: async () => sample };
 
 /* ---------- Authenticated YouTube Lookup (for real streaming + thumbnails) ---------- */
 window.ytFind = async function (q, excludeIds) {
-  const user = auth.currentUser;
-  if (!user || !q) return null;
+  if (!q) return null;
   try {
+    await ensureFirebase();
+    if (typeof auth.authStateReady === "function") await auth.authStateReady();
+    const user = auth.currentUser;
+    if (!user) return null;
     const token = await user.getIdToken();
     const res = await fetch("/api/youtube/search?q=" + encodeURIComponent(String(q).trim()), {
       headers: { Authorization: "Bearer " + token },
@@ -640,9 +672,11 @@ window.ytFind = async function (q, excludeIds) {
 
 window.ytCheck = async function (id) {
   if (!/^[A-Za-z0-9_-]{11}$/.test(String(id || ""))) return null;
-  const user = auth.currentUser;
-  if (!user) return undefined;
   try {
+    await ensureFirebase();
+    if (typeof auth.authStateReady === "function") await auth.authStateReady();
+    const user = auth.currentUser;
+    if (!user) return undefined;
     const token = await user.getIdToken();
     const res = await fetch("/api/youtube/oembed?id=" + encodeURIComponent(id), {
       headers: { Authorization: "Bearer " + token },
@@ -655,3 +689,6 @@ window.ytCheck = async function (id) {
     return undefined;
   }
 };
+
+// Kick off Firebase initialization in the background right away.
+ensureFirebase().catch(() => {});

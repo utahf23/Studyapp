@@ -470,6 +470,16 @@ app.use(
   express.static(__dirname, {
     extensions: ['html'],
     dotfiles: 'ignore',
+    setHeaders: (res, filePath) => {
+      if (
+        filePath.endsWith('app.js') ||
+        filePath.endsWith('sw.js') ||
+        filePath.endsWith('index.html') ||
+        filePath.endsWith('firebase-applet-config.json')
+      ) {
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+      }
+    },
   })
 );
 
