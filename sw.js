@@ -1,5 +1,5 @@
 // Network first, clearing older caches so updates (including app.js) show immediately.
-const C = 'studyapp-v4';
+const C = 'studyapp-v5';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e =>
   e.waitUntil(
@@ -12,11 +12,11 @@ self.addEventListener('fetch', e => {
   const r = e.request;
   const u = new URL(r.url);
   if (r.method !== 'GET' || u.origin !== location.origin) return;
-  if (u.pathname.startsWith('/api/') || u.pathname.endsWith('firebase-applet-config.json') || u.pathname.endsWith('app.js')) return;
+  if (u.pathname.startsWith('/api/') || u.pathname.startsWith('/__') || u.pathname.endsWith('firebase-applet-config.json') || u.pathname.endsWith('app.js')) return;
   e.respondWith(
     fetch(r)
       .then(res => {
-        if (res.ok) {
+        if (res.ok && !res.redirected) {
           const c = res.clone();
           caches.open(C).then(x => x.put(r, c));
         }

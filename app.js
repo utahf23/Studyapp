@@ -660,7 +660,8 @@ async function sample(input, opts) {
     try {
       return await fetch("/api/ai", {
         method: "POST",
-        credentials: "same-origin",
+        credentials: "include",
+        redirect: "manual",
         headers: {
           "Content-Type": "application/json",
           "X-Firebase-Token": token,
@@ -672,37 +673,99 @@ async function sample(input, opts) {
     }
   };
 
+  const isAuthRedirect = res => res && (res.type === "opaqueredirect" || res.status === 0);
+
+  const authRedirectError = async () => {
+    let healthHint = "";
+    try {
+      const hr = await fetch("/api/health", {
+        credentials: "include",
+        redirect: "manual",
+        cache: "no-store",
+      });
+      if (hr.type === "opaqueredirect" || hr.status === 0) {
+        healthHint = "session cookie missing/expired";
+      } else if (hr.ok) {
+        healthHint = "health ok";
+      } else {
+        healthHint = "health HTTP " + hr.status;
+      }
+    } catch {
+      healthHint = "health offline";
+    }
+    return {
+      code: "auth",
+      text: `Your app session needs a refresh (${healthHint}). Reload this page or reopen the app link in Chrome and try again.`,
+    };
+  };
+
   const readHttpError = async res => {
     const raw = await res.text().catch(() => "");
     let errBody = {};
     try {
       errBody = raw ? JSON.parse(raw) : {};
     } catch {}
+    if (errBody && errBody.error) {
+      return {
+        code: errBody.code || (res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error"),
+        text: errBody.error,
+      };
+    }
+    let healthNote = "";
+    if (res.status === 405 || res.status === 404 || res.status === 403 || res.status >= 500) {
+      try {
+        const hr = await fetch("/api/health", {
+          credentials: "include",
+          redirect: "manual",
+          cache: "no-store",
+        });
+        if (hr.type === "opaqueredirect" || hr.status === 0) healthNote = "health=redirect";
+        else if (hr.ok) healthNote = "health=ok";
+        else healthNote = "health=" + hr.status;
+      } catch {
+        healthNote = "health=err";
+      }
+    }
+    const snippet = raw
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 70);
+    const diagParts = [location.host];
+    if (res.redirected && res.url) {
+      try {
+        diagParts.push("redir=" + new URL(res.url).pathname);
+      } catch {}
+    }
+    if (healthNote) diagParts.push(healthNote);
+    if (snippet) diagParts.push(snippet);
+    const diag = diagParts.filter(Boolean).join(" | ");
     const statusMsg =
       res.status === 401
         ? "Your session expired. Please sign out and log back in."
         : res.status === 403
-          ? "Request blocked (HTTP 403). Reload the app and try again."
+          ? `Request blocked (HTTP 403). Reload the app and try again. [${diag}]`
           : res.status === 404
-            ? "AI endpoint not found (HTTP 404). Make sure you are on the latest live app URL."
+            ? `AI endpoint not found (HTTP 404). Make sure you are on the latest live app URL. [${diag}]`
             : res.status === 405
-              ? "AI request method blocked (HTTP 405)."
+              ? `AI request method blocked (HTTP 405). [${diag}]`
               : res.status === 413
                 ? "Your message or image is too large. Try a smaller file."
                 : res.status === 429
                   ? "Too many requests right now. Please wait a moment and try again."
                   : res.status >= 500
-                    ? `AI server error (HTTP ${res.status}). Please try again.`
-                    : `AI request failed (HTTP ${res.status}). Please try again.`;
-    console.error("AI HTTP error:", res.status, res.headers.get("content-type"), raw.slice(0, 240));
+                    ? `AI server error (HTTP ${res.status}). Please try again. [${diag}]`
+                    : `AI request failed (HTTP ${res.status}). [${diag}]`;
+    console.error("AI HTTP error:", res.status, res.headers.get("content-type"), diag, raw.slice(0, 240));
     return {
-      code: errBody.code || (res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error"),
-      text: errBody.error || statusMsg,
+      code: res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error",
+      text: statusMsg,
     };
   };
 
   const tryNonStream = async forceRefresh => {
     const r = await makeFetch(false, forceRefresh);
+    if (isAuthRedirect(r)) throw await authRedirectError();
     if (!r.ok) throw await readHttpError(r);
     const ct = r.headers.get("content-type") || "";
     if (!ct.includes("application/json")) {
@@ -717,8 +780,10 @@ async function sample(input, opts) {
   };
 
   let res = await makeFetch(wantStream, false);
+  if (isAuthRedirect(res)) throw await authRedirectError();
   if (res.status === 401) {
     res = await makeFetch(wantStream, true);
+    if (isAuthRedirect(res)) throw await authRedirectError();
   }
 
   if (!res.ok) {
@@ -828,7 +893,7 @@ window.ytFind = async function (q, excludeIds) {
     const doYt = async refresh => {
       const token = await user.getIdToken(refresh);
       return fetch("/api/youtube/search?q=" + encodeURIComponent(String(q).trim()), {
-        credentials: "same-origin",
+        credentials: "include",
         headers: { "X-Firebase-Token": token },
       });
     };
@@ -855,7 +920,7 @@ window.ytCheck = async function (id) {
     const doOe = async refresh => {
       const token = await user.getIdToken(refresh);
       return fetch("/api/youtube/oembed?id=" + encodeURIComponent(id), {
-        credentials: "same-origin",
+        credentials: "include",
         headers: { "X-Firebase-Token": token },
       });
     };

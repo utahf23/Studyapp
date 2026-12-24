@@ -232,6 +232,7 @@ function buildInteractionInput(rawInput, rawImages, chatMode) {
 
 // Health check (exposes no secrets)
 app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   res.json({
     ok: true,
     aiConfigured: Boolean(ai),
