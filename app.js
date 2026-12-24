@@ -1,7 +1,16 @@
-// app.js: Firebase login + cloud sync (provisioned Firestore database) + server-side Gemini AI.
+// app.js: Firebase login + cloud sync (provisioned Firestore database) + Gemini via Firebase AI Logic.
 // Keeps index.html's UI untouched by overriding the app's runtime hooks.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app-check.js";
+import {
+  getAI,
+  getGenerativeModel,
+  GoogleAIBackend,
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-ai.js";
 import {
   getAuth,
   onAuthStateChanged,
@@ -572,7 +581,7 @@ window.pushStateNow = async () => {
   return false;
 };
 
-/* ---------- Server-Side Gemini AI (replaces Firebase AI client calls) ---------- */
+/* ---------- AI file helpers ---------- */
 function readAsDataUrl(file) {
   return new Promise((res, rej) => {
     const r = new FileReader();
@@ -624,235 +633,75 @@ async function fileToPayload(file) {
   return { data: rawData, mimeType: mime };
 }
 
+/* ---------- Gemini AI via Firebase AI Logic (runs in the browser, so GitHub Pages works) ---------- */
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
+// The web app registered for App Check (AI Logic rejects requests without it).
+const AI_APP_ID = "1:652603344523:web:dff685e5093b109e40f68e";
+const RECAPTCHA_KEY = "6Ld5Tk0uAAAAAPmeECwCOoOKcyMl58e9ck_0l-0Q";
+let aiModel = null;
+
+function getModel() {
+  if (aiModel) return aiModel;
+  const aiApp = initializeApp({ ...firebaseConfig, appId: AI_APP_ID }, "ai");
+  initializeAppCheck(aiApp, {
+    provider: new ReCaptchaEnterpriseProvider(RECAPTCHA_KEY),
+    isTokenAutoRefreshEnabled: true,
+  });
+  aiModel = getGenerativeModel(getAI(aiApp, { backend: new GoogleAIBackend() }), { model: GEMINI_MODEL });
+  return aiModel;
+}
+
+function aiError(e) {
+  const m = String((e && e.message) || e);
+  console.warn("Gemini error", e);
+  if (/429|quota|resource.exhausted/i.test(m))
+    return { code: "rate_limited", text: "Too many requests. Wait a moment and try again." };
+  if (/app.?check|recaptcha|401/i.test(m))
+    return { code: "error", text: "App Check blocked the AI request. [" + m.slice(0, 160) + "]" };
+  return { code: "error", text: "AI error: " + m.slice(0, 200) };
+}
+
 async function sample(input, opts) {
   opts = opts || {};
   try {
     await ensureFirebase();
-    if (typeof auth.authStateReady === "function") {
-      await auth.authStateReady();
-    }
+    if (typeof auth.authStateReady === "function") await auth.authStateReady();
   } catch {
-    throw { code: "error", text: "Could not connect to authentication. Reload and try again." };
+    throw { code: "error", text: "Could not connect. Check your internet and reload." };
   }
-  const user = auth.currentUser;
-  if (!user) throw { code: "auth", text: "Please log in to use AI." };
+  if (!auth.currentUser) throw { code: "auth", text: "Please log in to use AI." };
 
-  const images =
-    opts.images && opts.images.length
-      ? await Promise.all(opts.images.map(fileToPayload))
-      : undefined;
-  const wantStream = !opts.json && typeof opts.onText === "function";
-
-  const makeFetch = async (useStream, forceRefresh) => {
-    let token;
-    try {
-      token = await user.getIdToken(forceRefresh);
-    } catch {
-      throw { code: "auth", text: "Session expired. Please sign out and log back in." };
-    }
-    const body = JSON.stringify({
-      input,
-      images,
-      json: Boolean(opts.json),
-      stream: Boolean(useStream),
-      chatMode: Boolean(opts.chatMode),
+  const msgs = typeof input === "string" ? [{ role: "user", content: input }] : input;
+  const contents = msgs.map(m => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: String(m.content) }],
+  }));
+  const last = contents[contents.length - 1];
+  if (opts.chatMode || Array.isArray(input)) {
+    last.parts.push({
+      text: "\n\nReply style: answer directly in under 120 words, in plain text with no Markdown symbols. Go longer only if I ask for detail.",
     });
-    try {
-      return await fetch("/api/ai", {
-        method: "POST",
-        credentials: "include",
-        redirect: "manual",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Firebase-Token": token,
-        },
-        body,
-      });
-    } catch {
-      throw { code: "error", text: "Network error. Check your internet connection and try again." };
-    }
-  };
+  }
+  if (opts.images && opts.images.length) {
+    const files = await Promise.all(opts.images.map(fileToPayload));
+    last.parts.push(...files.map(f => ({ inlineData: f })));
+  }
 
-  const isAuthRedirect = res => res && (res.type === "opaqueredirect" || res.status === 0);
-
-  const authRedirectError = async () => {
-    let healthHint = "";
-    try {
-      const hr = await fetch("/api/health", {
-        credentials: "include",
-        redirect: "manual",
-        cache: "no-store",
-      });
-      if (hr.type === "opaqueredirect" || hr.status === 0) {
-        healthHint = "session cookie missing/expired";
-      } else if (hr.ok) {
-        healthHint = "health ok";
-      } else {
-        healthHint = "health HTTP " + hr.status;
-      }
-    } catch {
-      healthHint = "health offline";
+  try {
+    const request = opts.json
+      ? { contents, generationConfig: { responseMimeType: "application/json" } }
+      : { contents };
+    const result = await getModel().generateContentStream(request);
+    let text = "";
+    for await (const chunk of result.stream) {
+      text += chunk.text();
+      if (!opts.json && opts.onText) opts.onText({ text });
     }
-    return {
-      code: "auth",
-      text: `Your app session needs a refresh (${healthHint}). Reload this page or reopen the app link in Chrome and try again.`,
-    };
-  };
-
-  const readHttpError = async res => {
-    const raw = await res.text().catch(() => "");
-    let errBody = {};
-    try {
-      errBody = raw ? JSON.parse(raw) : {};
-    } catch {}
-    if (errBody && errBody.error) {
-      return {
-        code: errBody.code || (res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error"),
-        text: errBody.error,
-      };
-    }
-    let healthNote = "";
-    if (res.status === 405 || res.status === 404 || res.status === 403 || res.status >= 500) {
-      try {
-        const hr = await fetch("/api/health", {
-          credentials: "include",
-          redirect: "manual",
-          cache: "no-store",
-        });
-        if (hr.type === "opaqueredirect" || hr.status === 0) healthNote = "health=redirect";
-        else if (hr.ok) healthNote = "health=ok";
-        else healthNote = "health=" + hr.status;
-      } catch {
-        healthNote = "health=err";
-      }
-    }
-    const snippet = raw
-      .replace(/<[^>]*>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 70);
-    const diagParts = [location.host];
-    if (res.redirected && res.url) {
-      try {
-        diagParts.push("redir=" + new URL(res.url).pathname);
-      } catch {}
-    }
-    if (healthNote) diagParts.push(healthNote);
-    if (snippet) diagParts.push(snippet);
-    const diag = diagParts.filter(Boolean).join(" | ");
-    const statusMsg =
-      res.status === 401
-        ? "Your session expired. Please sign out and log back in."
-        : res.status === 403
-          ? `Request blocked (HTTP 403). Reload the app and try again. [${diag}]`
-          : res.status === 404
-            ? `AI endpoint not found (HTTP 404). Make sure you are on the latest live app URL. [${diag}]`
-            : res.status === 405
-              ? `AI request method blocked (HTTP 405). [${diag}]`
-              : res.status === 413
-                ? "Your message or image is too large. Try a smaller file."
-                : res.status === 429
-                  ? "Too many requests right now. Please wait a moment and try again."
-                  : res.status >= 500
-                    ? `AI server error (HTTP ${res.status}). Please try again. [${diag}]`
-                    : `AI request failed (HTTP ${res.status}). [${diag}]`;
-    console.error("AI HTTP error:", res.status, res.headers.get("content-type"), diag, raw.slice(0, 240));
-    return {
-      code: res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error",
-      text: statusMsg,
-    };
-  };
-
-  const tryNonStream = async forceRefresh => {
-    const r = await makeFetch(false, forceRefresh);
-    if (isAuthRedirect(r)) throw await authRedirectError();
-    if (!r.ok) throw await readHttpError(r);
-    const ct = r.headers.get("content-type") || "";
-    if (!ct.includes("application/json")) {
-      const raw = await r.text().catch(() => "");
-      console.error("AI non-JSON 200 response:", ct, raw.slice(0, 240));
-      throw { code: "error", text: "Received an unexpected response from the server. Reload the app and try again." };
-    }
-    const data = await r.json().catch(() => ({}));
-    const text = data.text || "";
-    if (text && typeof opts.onText === "function") opts.onText({ text });
+    if (!text) throw new Error("Empty reply. Try again.");
     return { text };
-  };
-
-  let res = await makeFetch(wantStream, false);
-  if (isAuthRedirect(res)) throw await authRedirectError();
-  if (res.status === 401) {
-    res = await makeFetch(wantStream, true);
-    if (isAuthRedirect(res)) throw await authRedirectError();
+  } catch (e) {
+    throw aiError(e);
   }
-
-  if (!res.ok) {
-    // If streaming itself failed with a gateway/server error, try once without streaming.
-    if (wantStream && res.status >= 500) {
-      return await tryNonStream(false);
-    }
-    throw await readHttpError(res);
-  }
-
-  const contentType = res.headers.get("content-type") || "";
-  if (wantStream && res.body && contentType.includes("text/event-stream")) {
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let fullText = "";
-
-    const handleLine = line => {
-      if (!line.startsWith("data: ")) return;
-      const payload = line.slice(6).trim();
-      if (!payload || payload === "[DONE]") return;
-      let evt;
-      try {
-        evt = JSON.parse(payload);
-      } catch {
-        return;
-      }
-      if (evt.error) throw { code: evt.code || "error", text: evt.error };
-      if (evt.text) {
-        fullText += evt.text;
-        opts.onText({ text: fullText });
-      }
-    };
-
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        for (const line of lines) handleLine(line);
-      }
-      if (buffer.trim()) handleLine(buffer.trim());
-    } catch (err) {
-      if (err && err.code && err.text) throw err;
-      if (!fullText) return await tryNonStream(false);
-    }
-
-    if (!fullText) {
-      return await tryNonStream(false);
-    }
-    return { text: fullText };
-  }
-
-  if (wantStream && !contentType.includes("application/json")) {
-    return await tryNonStream(false);
-  }
-
-  if (!contentType.includes("application/json")) {
-    const raw = await res.text().catch(() => "");
-    console.error("AI non-JSON 200 response:", contentType, raw.slice(0, 240));
-    throw { code: "error", text: "Received an unexpected response from the server. Reload the app and try again." };
-  }
-
-  const data = await res.json().catch(() => ({}));
-  const text = data.text || "";
-  if (text && typeof opts.onText === "function") opts.onText({ text });
-  return { text };
 }
 
 sample.json = async (input, opts) => {
