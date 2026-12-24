@@ -1,0 +1,128 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isValidTimestampOnCreate(data) {
+      return data.createdAt == request.time && data.updatedAt == request.time;
+    }
+
+    function isValidTimestampOnUpdate(data) {
+      return data.updatedAt == request.time
+        && (!('createdAt' in existing()) || (('createdAt' in data) && data.createdAt == existing().createdAt));
+    }
+
+    // Validation blueprint: UserProfile (users/{userId}/profile/info)
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() <= 254
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: UserStudyState (users/{userId}/data/state)
+    function isValidUserStudyState(data, userId) {
+      return data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == userId
+        && data.json is string
+        && data.json.size() >= 2
+        && data.json.size() <= 900000
+        && (data.updated is int || data.updated is float)
+        && data.updated >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    // Private user profile (PII isolated to owner only)
+    match /users/{userId}/profile/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId) && docId == 'info';
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isValidUserProfile(incoming(), userId)
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && isValidTimestampOnCreate(incoming());
+
+      allow update: if isOwner(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+        && isValidTimestampOnUpdate(incoming());
+
+      allow delete: if isOwner(userId) && isValidId(docId) && docId == 'info';
+    }
+
+    // Private synced Study App state snapshot (owner only)
+    match /users/{userId}/data/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId) && docId == 'state';
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(docId)
+        && docId == 'state'
+        && isValidUserStudyState(incoming(), userId)
+        && incoming().keys().hasAll(['ownerId', 'json', 'updated', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'json', 'updated', 'createdAt', 'updatedAt'])
+        && isValidTimestampOnCreate(incoming());
+
+      allow update: if isOwner(userId)
+        && isValidId(docId)
+        && docId == 'state'
+        && isValidUserStudyState(incoming(), userId)
+        && isValidTimestampOnUpdate(incoming())
+        && (
+          // Standard state sync update (ownerId immutable)
+          (('ownerId' in existing())
+            && incoming().ownerId == existing().ownerId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['json', 'updated', 'updatedAt']))
+          ||
+          // One-time upgrade for legacy state docs created before ownerId existed
+          (!('ownerId' in existing())
+            && incoming().ownerId == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'json', 'updated', 'updatedAt']))
+        );
+
+      allow delete: if isOwner(userId) && isValidId(docId) && docId == 'state';
+    }
+  }
+}

@@ -1,4 +1,7 @@
 {
   "name": "Study App",
-  "description": "Mobile-first study companion with flashcards, quizzes, study plans, AI tutor, and progress tracking."
+  "description": "Mobile-first study companion with flashcards, quizzes, study plans, AI tutor, and progress tracking.",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

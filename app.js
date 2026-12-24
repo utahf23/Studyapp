@@ -1,131 +1,261 @@
-// app.js: Firebase login + cloud sync + Gemini AI for the study app.
-// Does not touch the HTML or CSS. It replaces the app's functions at runtime.
+// app.js: Firebase login + cloud sync (provisioned Firestore database) + server-side Gemini AI.
+// Keeps index.html's UI untouched by overriding the app's runtime hooks.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app-check.js";
 import {
-  getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
-  signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut
+  getAuth,
+  onAuthStateChanged,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
+  updateProfile,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
-import { getAI, getGenerativeModel, GoogleAIBackend } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-ai.js";
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  getDocFromServer,
+  setDoc,
+  updateDoc,
+  serverTimestamp,
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 
-/* ====== 1. PASTE YOUR VALUES HERE ====== */
-const firebaseConfig = {
-  apiKey: "AIzaSyAutMSyZi3jd-rSA-gS6A49bFJl2HXbpEA",
-  authDomain: "study-app-2a835.firebaseapp.com",
-  projectId: "study-app-2a835",
-  storageBucket: "study-app-2a835.firebasestorage.app",
-  messagingSenderId: "652603344523",
-  appId: "1:652603344523:web:dff685e5093b109e40f68e"
-};
-const RECAPTCHA_ENTERPRISE_KEY = "6Ld5Tk0uAAAAAPmeECwCOoOKcyMl58e9ck_0l-0Q";
-const GEMINI_MODEL = "gemini-3.5-flash-lite"; // fast model; check firebase.google.com/docs/ai-logic/models for the current name
-/* ======================================= */
+/* ---------- Load provisioned Firebase config ---------- */
+const cfgRes = await fetch("/firebase-applet-config.json", { cache: "no-store" });
+if (!cfgRes.ok) {
+  throw new Error("Could not load Firebase configuration.");
+}
+const firebaseConfig = await cfgRes.json();
 
 const app = initializeApp(firebaseConfig);
-initializeAppCheck(app, {
-  provider: new ReCaptchaEnterpriseProvider(RECAPTCHA_ENTERPRISE_KEY),
-  isTokenAutoRefreshEnabled: true
-});
+
+// Only enable App Check when a site key matching this deployment is configured.
+if (firebaseConfig.recaptchaSiteKey) {
+  initializeAppCheck(app, {
+    provider: new ReCaptchaEnterpriseProvider(firebaseConfig.recaptchaSiteKey),
+    isTokenAutoRefreshEnabled: true,
+  });
+}
+
 const auth = getAuth(app);
-const db = getFirestore(app);
-const ai = getAI(app, { backend: new GoogleAIBackend() });
-const model = getGenerativeModel(ai, { model: GEMINI_MODEL });
+const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
 
-const LS_KEY = (typeof K !== "undefined" && K) ? K : "studyapp1";
+/* ---------- Structured Firestore Error Handling ---------- */
+const OperationType = {
+  CREATE: "create",
+  UPDATE: "update",
+  DELETE: "delete",
+  LIST: "list",
+  GET: "get",
+  WRITE: "write",
+};
+
+function handleFirestoreError(error, operationType, path) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map(provider => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error("Firestore Error: ", JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, "test", "connection"));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("the client is offline")) {
+      console.error("Please check your Firebase configuration.");
+    }
+  }
+}
+testConnection();
+
+/* ---------- Helpers ---------- */
+const LS_KEY = typeof K !== "undefined" && K ? K : "studyapp1";
 const val = id => (document.getElementById(id) || { value: "" }).value.trim();
-const say = m => { try { window.toast(m); } catch (e) { console.log(m); } };
+const say = m => {
+  try {
+    window.toast(m);
+  } catch {
+    console.log(m);
+  }
+};
 
-/* ---------- Error messages ---------- */
 function authMsg(e) {
   const c = (e && e.code) || "";
-  if (c === "auth/invalid-credential" || c === "auth/wrong-password" || c === "auth/user-not-found") return "Wrong email or password.";
-  if (c === "auth/email-already-in-use") return "An account with this email already exists. Log in instead.";
+  if (c === "auth/invalid-credential" || c === "auth/wrong-password" || c === "auth/user-not-found")
+    return "Wrong email or password.";
+  if (c === "auth/email-already-in-use")
+    return "An account with this email already exists. Log in instead.";
   if (c === "auth/weak-password") return "Password must be at least 6 characters.";
   if (c === "auth/invalid-email") return "Enter a valid email address.";
   if (c === "auth/network-request-failed") return "No internet connection.";
   if (c === "auth/too-many-requests") return "Too many attempts. Wait a moment and try again.";
   if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "";
-  if (c === "auth/unauthorized-domain") return "This domain is not authorised in Firebase.";
-  return "Something went wrong. Try again.";
+  if (c === "auth/popup-blocked") return "Popup was blocked. Allow popups for this site and try again.";
+  if (c === "auth/unauthorized-domain")
+    return "Add this domain in Firebase Console > Authentication > Settings > Authorized domains.";
+  if (c === "auth/operation-not-allowed")
+    return "This sign-in method is disabled. Enable it in Firebase Console > Authentication > Sign-in method.";
+  if (c === "auth/account-exists-with-different-credential")
+    return "An account already exists with this email using a different sign-in method.";
+  return "Sign-in failed. Please try again.";
 }
 
-/* ---------- Login / signup (replaces the app's local-only versions) ---------- */
+/* ---------- Login / Signup / Sign Out ---------- */
 let pendingName = "";
 
 async function googleIn() {
-  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
-  catch (e) { const m = authMsg(e); if (m) say(m); }
+  try {
+    await signInWithPopup(auth, googleProvider);
+  } catch (e) {
+    console.warn("Google sign-in error:", e?.code || e);
+    const m = authMsg(e);
+    if (m) say(m);
+  }
 }
 
 window.signUp = async function (g) {
   if (g) return googleIn();
-  const email = val("em").toLowerCase(), pw = val("pw");
+  const email = val("em").toLowerCase();
+  const pw = val("pw");
+  const name = val("nm0");
   if (!email.includes("@") || email.length < 5) return say("Enter a valid email address");
   if (pw.length < 6) return say("Password must be at least 6 characters");
-  pendingName = val("nm0");
-  try { await createUserWithEmailAndPassword(auth, email, pw); }
-  catch (e) { pendingName = ""; const m = authMsg(e); if (m) say(m); }
+  pendingName = name;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email, pw);
+    if (name) {
+      await updateProfile(cred.user, { displayName: name.slice(0, 100) }).catch(() => {});
+    }
+    sendEmailVerification(cred.user).catch(() => {});
+    say("Account created. Check your email to verify your address.");
+  } catch (e) {
+    pendingName = "";
+    console.warn("Sign-up error:", e?.code || e);
+    const m = authMsg(e);
+    if (m) say(m);
+  }
 };
 
 window.logIn = async function (g) {
   if (g) return googleIn();
-  const email = val("em").toLowerCase(), pw = val("pw");
+  const email = val("em").toLowerCase();
+  const pw = val("pw");
   if (!email) return say("Enter your email address");
   if (!pw) return say("Enter your password");
-  try { await signInWithEmailAndPassword(auth, email, pw); }
-  catch (e) { const m = authMsg(e); if (m) say(m); }
+  try {
+    await signInWithEmailAndPassword(auth, email, pw);
+  } catch (e) {
+    console.warn("Log-in error:", e?.code || e);
+    const m = authMsg(e);
+    if (m) say(m);
+  }
 };
 
-// Back up, sign out of Firebase, then remove this account's data from the device.
+window.resendVerification = async function () {
+  const u = auth.currentUser;
+  if (!u) return say("Please log in first.");
+  if (u.emailVerified) return say("Your email is already verified.");
+  try {
+    await sendEmailVerification(u);
+    say("Verification email sent.");
+  } catch (e) {
+    const m = authMsg(e);
+    say(m || "Could not send verification email right now.");
+  }
+};
+
 window.appSignOut = async function () {
-  if (auth.currentUser && !(await pushNow()) && !forceOut) {
+  if (auth.currentUser && cloudReady && !(await pushNow()) && !forceOut) {
     forceOut = true;
     return say("Backup failed. Tap Sign out again to leave anyway.");
   }
-  leaving = true; cloudReady = false; clearTimeout(syncTimer);
-  try { await signOut(auth); }
-  catch (e) { leaving = false; return say("Could not sign out. Try again."); }
-  try { localStorage.removeItem(LS_KEY); sessionStorage.removeItem("counted"); } catch (e) {}
+  leaving = true;
+  cloudReady = false;
+  clearTimeout(syncTimer);
+  try {
+    await signOut(auth);
+  } catch {
+    leaving = false;
+    return say("Could not sign out. Try again.");
+  }
+  try {
+    localStorage.removeItem(LS_KEY);
+    sessionStorage.removeItem("counted");
+  } catch {}
   location.reload();
 };
 
-/* ---------- Premium: owner access + OPay payments ---------- */
-const BILLING_URL = ""; // paste your Cloudflare Worker URL here, no slash at the end
+/* ---------- Premium: owner access + optional OPay payments ---------- */
+const BILLING_URL = ""; // Optional Cloudflare Worker URL (no trailing slash)
 const OWNER = "utahf23@gmail.com";
 const isOwner = u => !!u && u.emailVerified && (u.email || "").toLowerCase() === OWNER;
-function grantOwner() { S.sub = { l: "Owner", p: 0, until: Date.now() + 3153600000000 }; S.needPop = 0; }
+function grantOwner() {
+  S.sub = { l: "Owner", p: 0, until: Date.now() + 3153600000000 };
+  S.needPop = 0;
+}
 
 async function billing(path, body) {
   const token = await auth.currentUser.getIdToken();
   const r = await fetch(BILLING_URL + path, {
     method: body ? "POST" : "GET",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-    body: body && JSON.stringify(body)
+    body: body && JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || "Payment server error. Try again.");
   return j;
 }
 
-// The server decides who has Premium.
 async function refreshPlan() {
   const u = auth.currentUser;
   if (!u) return null;
-  if (isOwner(u)) { grantOwner(); save(); R(); return null; }
+  if (isOwner(u)) {
+    grantOwner();
+    save();
+    R();
+    return null;
+  }
   if (!BILLING_URL) return null;
   try {
     const j = await billing("/entitlement");
     if (auth.currentUser !== u) return null;
-    if (j.until) { S.sub = { l: j.plan, p: j.price, until: j.until }; if (j.until > Date.now()) S.needPop = 0; }
-    else { S.sub = null; S.tier = "free"; }
-    save(); R();
+    if (j.until) {
+      S.sub = { l: j.plan, p: j.price, until: j.until };
+      if (j.until > Date.now()) S.needPop = 0;
+    } else {
+      S.sub = null;
+      S.tier = "free";
+    }
+    save();
+    R();
     return j;
-  } catch (e) { console.warn("Plan check failed", e); return null; }
+  } catch (e) {
+    console.warn("Plan check failed", e);
+    return null;
+  }
 }
 
-// After returning from OPay, wait for the payment to be confirmed.
 async function afterPayment() {
   const ref = new URLSearchParams(location.search).get("pay");
   const first = await refreshPlan();
@@ -140,14 +270,20 @@ async function afterPayment() {
   say("Payment not confirmed yet. If you were charged, reopen the app shortly.");
 }
 
-async function inPlayApp() { // Google Play does not allow OPay inside the Play Store app
+async function inPlayApp() {
   if (!("getDigitalGoodsService" in window)) return false;
-  try { await window.getDigitalGoodsService("https://play.google.com/billing"); return true; }
-  catch (e) { return false; }
+  try {
+    await window.getDigitalGoodsService("https://play.google.com/billing");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 let paying = false;
-addEventListener("pageshow", () => { paying = false; });
+addEventListener("pageshow", () => {
+  paying = false;
+});
 window.buySub = async function () {
   const u = auth.currentUser;
   if (isOwner(u)) return say("Your account already has every plan.");
@@ -156,41 +292,133 @@ window.buySub = async function () {
   if (paying) return;
   if (!navigator.onLine) return say("You are offline. Connect to subscribe.");
   paying = true;
-  if (await inPlayApp()) { paying = false; return say("Subscriptions in the Android app are coming soon."); }
+  if (await inPlayApp()) {
+    paying = false;
+    return say("Subscriptions in the Android app are coming soon.");
+  }
   const b = document.getElementById("pbs");
-  if (b) { b.disabled = true; b.textContent = "Opening OPay..."; }
+  if (b) {
+    b.disabled = true;
+    b.textContent = "Opening OPay...";
+  }
   try {
     await pushNow();
     const j = await billing("/opay/create", { plan: psub()[4] });
     location.assign(j.url);
-  } catch (e) { paying = false; say(e.message); R(); }
+  } catch (e) {
+    paying = false;
+    say(e.message);
+    R();
+  }
 };
 
-if (BILLING_URL && typeof window.plans === "function") { // wording only, design unchanged
+if (BILLING_URL && typeof window.plans === "function") {
   const basePlans = window.plans;
-  window.plans = () => basePlans().replace("Payments are not connected yet, so subscribing here is a preview.", "Payments are handled securely by OPay.");
+  window.plans = () =>
+    basePlans().replace(
+      "Payments are not connected yet, so subscribing here is a preview.",
+      "Payments are handled securely by OPay."
+    );
 }
 
-/* ---------- Cloud sync (Firestore: users/{uid}/data/state) ---------- */
-let cloudReady = false, syncTimer = null, leaving = false, forceOut = false;
+/* ---------- Cloud Sync (Firestore: users/{uid}/data/state & users/{uid}/profile/info) ---------- */
+let cloudReady = false;
+let stateDocExists = false;
+let stateDocHasOwner = false;
+let profileDocExists = false;
+let syncTimer = null;
+let leaving = false;
+let forceOut = false;
+
+const statePath = uid => `users/${uid}/data/state`;
 const stateRef = uid => doc(db, "users", uid, "data", "state");
+const profilePath = uid => `users/${uid}/profile/info`;
+const profileRef = uid => doc(db, "users", uid, "profile", "info");
 
 function snapshotJson() {
   const copy = Object.assign({}, S);
-  delete copy.lib;   // large uploaded materials stay on this device for now
-  delete copy.accts; // local-only account list is no longer used
+  delete copy.lib;
+  delete copy.accts;
   return JSON.stringify(copy);
+}
+
+async function syncProfile(user) {
+  if (!user || !navigator.onLine) return;
+  const path = profilePath(user.uid);
+  const displayName = String(S.name || user.displayName || "Student").trim().slice(0, 100) || "Student";
+  const email = String(user.email || "").trim().slice(0, 254);
+
+  try {
+    if (!profileDocExists) {
+      const snap = await getDoc(profileRef(user.uid));
+      profileDocExists = snap.exists();
+    }
+    if (profileDocExists) {
+      await updateDoc(profileRef(user.uid), {
+        displayName,
+        email,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(profileRef(user.uid), {
+        ownerId: user.uid,
+        displayName,
+        email,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      profileDocExists = true;
+    }
+  } catch (e) {
+    try {
+      handleFirestoreError(e, profileDocExists ? OperationType.UPDATE : OperationType.CREATE, path);
+    } catch {}
+  }
 }
 
 async function pushNow() {
   const u = auth.currentUser;
   if (!u || !cloudReady || !navigator.onLine) return false;
+  const path = statePath(u.uid);
   try {
     const json = snapshotJson();
-    if (json.length > 900000) { console.warn("State too large for one Firestore document."); return false; }
-    await setDoc(stateRef(u.uid), { json, updated: Date.now() });
+    if (json.length > 900000) {
+      console.warn("State too large for one Firestore document.");
+      return false;
+    }
+    const updated = Date.now();
+    if (!stateDocExists) {
+      await setDoc(stateRef(u.uid), {
+        ownerId: u.uid,
+        json,
+        updated,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      stateDocExists = true;
+      stateDocHasOwner = true;
+    } else if (!stateDocHasOwner) {
+      await updateDoc(stateRef(u.uid), {
+        ownerId: u.uid,
+        json,
+        updated,
+        updatedAt: serverTimestamp(),
+      });
+      stateDocHasOwner = true;
+    } else {
+      await updateDoc(stateRef(u.uid), {
+        json,
+        updated,
+        updatedAt: serverTimestamp(),
+      });
+    }
     return true;
-  } catch (e) { console.warn("Cloud save failed", e); return false; }
+  } catch (e) {
+    try {
+      handleFirestoreError(e, stateDocExists ? OperationType.UPDATE : OperationType.CREATE, path);
+    } catch {}
+    return false;
+  }
 }
 
 function queueSync() {
@@ -198,110 +426,170 @@ function queueSync() {
   syncTimer = setTimeout(pushNow, 2500);
 }
 
-// Hook the app's own save() without editing it: it writes to localStorage.
 const _setItem = Storage.prototype.setItem;
 Storage.prototype.setItem = function (k, v) {
   _setItem.call(this, k, v);
   if (this === window.localStorage && k === LS_KEY) queueSync();
 };
-addEventListener("visibilitychange", () => { if (document.hidden) pushNow(); });
+addEventListener("visibilitychange", () => {
+  if (document.hidden) pushNow();
+});
 
 onAuthStateChanged(auth, async user => {
   cloudReady = false;
+  stateDocExists = false;
+  stateDocHasOwner = false;
+  profileDocExists = false;
   if (leaving) return;
-  // Never show or upload one account's data under another account.
+
   if (user && S.acct && S.acct.toLowerCase() !== (user.email || user.uid).toLowerCase()) {
     leaving = true;
     localStorage.removeItem(LS_KEY);
     location.reload();
     return;
   }
+
   let loaded = false;
   if (!user) {
-    if (S.user) { S.user = 0; save(); R(); }
+    if (S.user) {
+      S.user = 0;
+      save();
+      R();
+    }
     return;
   }
+
   const keepLib = S.lib;
   try {
     const snap = await getDoc(stateRef(user.uid));
     if (snap.exists()) {
-      S = JSON.parse(snap.data().json);
-      if (keepLib) S.lib = keepLib;
+      const data = snap.data();
+      stateDocExists = true;
+      stateDocHasOwner = typeof data.ownerId === "string" && data.ownerId.length > 0;
+      if (data.json) {
+        S = JSON.parse(data.json);
+        if (keepLib) S.lib = keepLib;
+      }
     } else {
-      S.needOnb = 1; S.needPop = 0; // brand-new account: show onboarding
+      stateDocExists = false;
+      S.needOnb = 1;
+      S.needPop = 0;
     }
     loaded = true;
   } catch (e) {
-    console.warn("Cloud load failed", e);
+    try {
+      handleFirestoreError(e, OperationType.GET, statePath(user.uid));
+    } catch {}
     say("Could not load your cloud data. Check your internet.");
   }
+
   const em = user.email || "";
   const nice = em ? em.split("@")[0] : "Student";
-  S.name = user.displayName || pendingName || S.name || (nice[0].toUpperCase() + nice.slice(1));
-  S.user = 1; S.acct = em || user.uid;
+  S.name = user.displayName || pendingName || S.name || nice[0].toUpperCase() + nice.slice(1);
+  S.user = 1;
+  S.acct = em || user.uid;
   pendingName = "";
   if (isOwner(user)) grantOwner();
   if (loaded) window.countReturn();
-  cloudReady = loaded; // a failed load must never overwrite the cloud copy
-  save(); R();
+  cloudReady = loaded;
+  save();
+  R();
   pushNow();
+  syncProfile(user);
   afterPayment();
 });
 
-/* ---------- Gemini (replaces window.claude used by the app) ---------- */
-function fileToPart(file) {
+/* ---------- Server-Side Gemini AI (replaces Firebase AI client calls) ---------- */
+function fileToPayload(file) {
   return new Promise((res, rej) => {
     const r = new FileReader();
-    r.onload = () => res({ inlineData: { data: String(r.result).split(",")[1], mimeType: file.type || "image/jpeg" } });
+    r.onload = () =>
+      res({
+        data: String(r.result).split(",")[1] || "",
+        mimeType: file.type || "image/jpeg",
+      });
     r.onerror = () => rej(new Error("read failed"));
     r.readAsDataURL(file);
   });
 }
 
-async function buildContents(input, images) {
-  const msgs = typeof input === "string" ? [{ role: "user", content: input }] : input;
-  const contents = msgs.map(m => ({
-    role: m.role === "assistant" ? "model" : "user",
-    parts: [{ text: String(m.content) }]
-  }));
-  if (Array.isArray(input)) { // tutor chat only: keep replies short
-    contents[contents.length - 1].parts.push({ text: "\n\nReply style: answer directly in under 120 words, in plain text with no Markdown symbols. Go longer only if I ask for detail." });
-  }
-  if (images && images.length) {
-    const parts = await Promise.all(images.map(fileToPart));
-    contents[contents.length - 1].parts.push(...parts);
-  }
-  return contents;
-}
-
 async function sample(input, opts) {
   opts = opts || {};
-  if (!auth.currentUser) throw { code: "auth", text: "Please log in to use AI." };
-  try {
-    const contents = await buildContents(input, opts.images);
-    const result = await model.generateContentStream(
-      opts.json ? { contents, generationConfig: { responseMimeType: "application/json" } } : { contents }
-    );
-    let text = "";
-    for await (const chunk of result.stream) {
-      text += chunk.text();
-      if (opts.onText) opts.onText({ text });
-    }
-    return { text };
-  } catch (e) {
-    if (e && e.code === "auth") throw e;
-    const msg = String((e && e.message) || e);
-    console.warn("Gemini error", e);
-    if (/429|quota|rate/i.test(msg)) throw { code: "rate_limited", text: "Too many requests. Wait a moment." };
-    throw { code: "error", text: "Something went wrong. Try again." };
+  const user = auth.currentUser;
+  if (!user) throw { code: "auth", text: "Please log in to use AI." };
+
+  const token = await user.getIdToken();
+  const images = opts.images && opts.images.length ? await Promise.all(opts.images.map(fileToPayload)) : undefined;
+  const wantStream = !opts.json && typeof opts.onText === "function";
+
+  const res = await fetch("/api/ai", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+    body: JSON.stringify({
+      input,
+      images,
+      json: Boolean(opts.json),
+      stream: wantStream,
+    }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw {
+      code: errBody.code || (res.status === 429 ? "rate_limited" : res.status === 401 ? "auth" : "error"),
+      text: errBody.error || "Something went wrong. Try again.",
+    };
   }
+
+  if (wantStream && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullText = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const payload = line.slice(6).trim();
+        if (payload === "[DONE]") continue;
+        try {
+          const evt = JSON.parse(payload);
+          if (evt.error) throw { code: evt.code || "error", text: evt.error };
+          if (evt.text) {
+            fullText += evt.text;
+            opts.onText({ text: fullText });
+          }
+        } catch (e) {
+          if (e && e.text) throw e;
+        }
+      }
+    }
+    return { text: fullText };
+  }
+
+  const data = await res.json().catch(() => ({}));
+  return { text: data.text || "" };
 }
-// Flashcards, quizzes and the assignment solver need parsed JSON back.
+
 sample.json = async (input, opts) => {
   const { text } = await sample(input, Object.assign({}, opts, { json: true }));
-  try { return JSON.parse(text.replace(/^\s*```(?:json)?|```\s*$/g, "")); }
-  catch (e) { throw { code: "error", text: "The AI reply was incomplete. Try again." }; }
+  const cleaned = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    throw { code: "error", text: "The AI reply was incomplete. Try again." };
+  }
 };
+
 sample.limits = async () => ({ images: { maxCount: 5 } });
 
 window.claude = { use: async () => sample };
