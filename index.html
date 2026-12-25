@@ -342,7 +342,7 @@ box-shadow:inset 0 -7px 14px rgba(74,47,212,.28),inset 0 4px 8px rgba(255,255,25
 @media(prefers-reduced-motion:reduce){.bud,.bud>b,.bud i{animation:none}}
 #app:has(.auth)~#mx,.screen:has(.auth) #mx{display:none!important}
 </style>
-<link rel="stylesheet" href="polish.css?v=2">
+<link rel="stylesheet" href="polish.css?v=3">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute">
@@ -964,7 +964,7 @@ if(_TS&&!ent)tk.forEach(x=>{const o=_TS.find(y=>y.t===x.t);if(!o)x.e.animate([{o
 const bb=document.querySelectorAll('#msgs .bub'),bn=bb.length;if(!ent&&bn>_BC)[...bb].slice(-2).forEach((b,i)=>b.animate([{opacity:0,transform:`translate(${b.classList.contains('u')?24:-24}px,12px) scale(.94)`},{opacity:1,transform:'none'}],{duration:450,delay:i*120,easing:_E,fill:'backwards'}));_BC=bn}
 function _pill(an){const n=$('.nav');if(!n)return;const on=n.querySelector('a.on');if(!on)return;let p=n.querySelector('.pill');if(!p){p=document.createElement('span');p.className='pill';n.prepend(p)}
 const r={l:on.offsetLeft,t:on.offsetTop,w:on.offsetWidth,h:on.offsetHeight};Object.assign(p.style,{left:r.l+'px',top:r.t+'px',width:r.w+'px',height:r.h+'px'});
-if(an&&!_RM&&_NP&&(_NP.l!=r.l||_NP.w!=r.w)){const sp=getComputedStyle(document.documentElement).getPropertyValue('--spring').trim()||'cubic-bezier(.34,1.56,.64,1)';p.animate([{transform:`translateX(${_NP.l-r.l}px) scaleX(${_NP.w/r.w})`},{transform:'none'}],{duration:600,easing:sp});on.animate([{color:'#B9B4D8'},{color:getComputedStyle(on).color}],{duration:250})}_NP=r}
+if(0){const sp=getComputedStyle(document.documentElement).getPropertyValue('--spring').trim()||'cubic-bezier(.34,1.56,.64,1)';p.animate([{transform:`translateX(${_NP.l-r.l}px) scaleX(${_NP.w/r.w})`},{transform:'none'}],{duration:600,easing:sp});on.animate([{color:'#B9B4D8'},{color:getComputedStyle(on).color}],{duration:250})}_NP=r}
 function _cu(root){if(_RM)return;root.querySelectorAll('.stat b,.ring b').forEach(e=>{const m=/^(\d+(?:\.\d+)?)(%?)$/.exec(e.textContent.trim());if(!m||!+m[1])return;const to=+m[1],d=m[1].includes('.')?1:0,u=m[2],t0=performance.now();(function f(t){const k=Math.min(1,(t-t0)/900),v=(to*(k>=1?1:1-Math.pow(2,-10*k))).toFixed(d)+u;if(v!==e.textContent)e.textContent=v;if(k<1)requestAnimationFrame(f)})(t0)})}
 function R(){renderShell();if(TP&&S.user)tpopMount();const k=V+'|'+seg+'|'+S.user+'|'+(S.user?'':AM)+'|'+(S.needOnb||ONE?(ON?ON.step:'o'):'-'),ent=k!==_AK;_AK=k;
 const h=$('#sc')||$('.auth');if(h&&ent&&!_RM){[...h.children].forEach((c,i)=>c.style.setProperty('--i',Math.min(i,8)));h.classList.add('enter');_cu(h);setTimeout(()=>h.classList.remove('enter'),1600)}

@@ -11,3 +11,6 @@
 #sc summary::-webkit-details-marker{display:none}
 /* Room to scroll content clear of the AI character. */
 #sc:has(.st,.st-tools){padding-bottom:200px}
+/* Static nav bar: nothing in it moves or animates. */
+.nav,.nav *{animation:none!important;transition:none!important}
+.nav a,.nav a:active{transform:none!important}
