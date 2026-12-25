@@ -1,5 +1,5 @@
 // Network first, clearing older caches so updates (including app.js) show immediately.
-const C = 'studyapp-v7';
+const C = 'studyapp-v8';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e =>
   e.waitUntil(

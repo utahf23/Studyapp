@@ -9,4 +9,5 @@
 #sc table th{height:32px}
 #sc summary{list-style:none;margin:8px 0 12px}
 #sc summary::-webkit-details-marker{display:none}
-body:has(#sc .st,#sc .st-tools,#sc .inp) #mx{display:none!important}
+/* Room to scroll content clear of the AI character. */
+#sc:has(.st,.st-tools){padding-bottom:200px}
