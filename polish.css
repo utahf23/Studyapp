@@ -1,0 +1,12 @@
+/* Layout fixes. Colours, shapes and animations come from the existing design. */
+#sc>.inp,#sc details .inp,.st-2 .inp{flex:none;margin-bottom:10px}
+#sc textarea.inp{height:auto;padding:16px 20px;border-radius:24px;font-family:inherit}
+.st-2{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+.st-tools .tile{padding:14px 4px 12px;cursor:pointer}
+.card>.btn{margin-bottom:0!important}
+#sc select{font:inherit;border:0;border-radius:99px;background-color:var(--bg);color:inherit;min-height:44px;padding:0 14px}
+#sc select.inp{background-color:var(--lav)}
+#sc table th{height:32px}
+#sc summary{list-style:none;margin:8px 0 12px}
+#sc summary::-webkit-details-marker{display:none}
+body:has(#sc .st,#sc .st-tools,#sc .inp) #mx{display:none!important}

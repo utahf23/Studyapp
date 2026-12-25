@@ -342,6 +342,7 @@ box-shadow:inset 0 -7px 14px rgba(74,47,212,.28),inset 0 4px 8px rgba(255,255,25
 @media(prefers-reduced-motion:reduce){.bud,.bud>b,.bud i{animation:none}}
 #app:has(.auth)~#mx,.screen:has(.auth) #mx{display:none!important}
 </style>
+<link rel="stylesheet" href="polish.css?v=1">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute">
@@ -593,7 +594,7 @@ return`<h1 style="margin:0 0 6px">Choose your<br><span>courses</span></h1><p cla
 function togC(n){const i=ON.sel.indexOf(n);if(i<0)ON.sel.push(n);else ON.sel.splice(i,1);keep()}
 function addX(){const v=V$('cx');if(!v)return;if(!ON.sel.includes(v))ON.sel.push(v);keep()}
 function onbDone(){const o=ON,old=S.courses||[];S.profile={uni:o.u,dept:o.d,level:o.l};S.courses=o.sel.map(n=>old.find(x=>x.n==n)||{n,f:[]});ON=null;ONE=0;S.needOnb=0;V='home';save();R();toast('You are all set')}
-const profC=()=>S.profile?`<div class="card"><b style="font-size:15px">Academic details</b><p class="cap" style="margin:6px 0 12px">${esc(S.profile.uni)}<br>${esc(S.profile.dept)} \u00b7 ${esc(S.profile.level)} level \u00b7 ${(S.courses||[]).length} courses</p><button class="btn w" style="box-shadow:var(--sh)" onclick="ONE=1;ON=null;R()">Edit details and courses</button></div>`:`<div class="card"><b style="font-size:15px">Academic details</b><p class="cap" style="margin:6px 0 12px">Add your university, department and courses.</p><button class="btn p w" onclick="ONE=1;ON=null;R()">Set up now</button></div>`;
+const profC=()=>S.profile?`<div class="card"><b style="font-size:15px">Academic details</b><p class="cap" style="margin:6px 0 12px">${esc(S.profile.uni)}<br>${esc(S.profile.dept)} \u00b7 ${esc(S.profile.level)} level \u00b7 ${plr((S.courses||[]).length,'course')}</p><button class="btn w" style="box-shadow:var(--sh)" onclick="ONE=1;ON=null;R()">Edit details and courses</button></div>`:`<div class="card"><b style="font-size:15px">Academic details</b><p class="cap" style="margin:6px 0 12px">Add your university, department and courses.</p><button class="btn p w" onclick="ONE=1;ON=null;R()">Set up now</button></div>`;
 /* LECTURE VIDEOS */
 const YT_ENDPOINT='/api/youtube/search';/* Backend YouTube search endpoint */
 let vc='',vt='All',VP=null,VL=0,YTB=0;const VF={};
@@ -1075,7 +1076,7 @@ applyPos();toUser();blinkLoop();idle();setTimeout(sync,350);
 </script>
 
 <script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));</script>
-<script src="studytools.js?v=1"></script>
+<script src="studytools.js?v=2"></script>
 <script type="module" src="app.js?v=5"></script>
 </body>
 </html>
