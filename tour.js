@@ -4,7 +4,7 @@
   const scr = document.querySelector('.screen');
   if (!scr) return;
   const force = new URLSearchParams(location.search).has('tour'); // ?tour replays it
-  let forced = force, step = 0, root = null, saved = '', timer = 0;
+  let forced = force, step = 0, root = null, saved = '', timer = 0, fly = 0;
 
   const q = s => scr.querySelector(s);
   const section = title => {
@@ -26,14 +26,20 @@
 #tour{position:absolute;inset:0;z-index:55;touch-action:none}
 #tour .tr-blur{position:absolute;inset:0;background:rgba(18,16,31,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 #tour .tr-ring{position:absolute;border-radius:24px;box-shadow:0 0 0 3px #8B72FF;pointer-events:none}
-#tour .tr-box{position:absolute;left:16px;right:16px;background:#fff;color:#17132E;border-radius:24px;padding:18px;box-shadow:0 18px 44px rgba(0,0,0,.3)}
+#tour .tr-box{position:absolute;left:20px;right:44px;background:#fff;color:#17132E;border-radius:22px 22px 22px 6px;padding:16px 18px 6px;box-shadow:0 14px 36px rgba(0,0,0,.28)}
+#tour .tr-box::before{content:"";position:absolute;left:28px;top:-9px;border:10px solid transparent;border-top:0;border-bottom-color:inherit;border-bottom-color:#fff}
+#tour .tr-box.above{border-radius:22px}
+#tour .tr-box.above::before{top:auto;bottom:-9px;border:10px solid transparent;border-bottom:0;border-top-color:#fff}
 [data-t=dark] #tour .tr-box{background:#1E1A33;color:#F4F2FF}
-#tour p{margin:0 0 14px;font-size:15px;line-height:1.5;font-weight:600}
-#tour .tr-act{display:flex;align-items:center;gap:10px}
-#tour .tr-n{margin-right:auto;font-size:12px;opacity:.6}
-#tour button{font:inherit;font-size:14px;font-weight:700;border:0;border-radius:99px;padding:11px 20px;cursor:pointer;background:transparent;color:inherit}
-#tour .tr-next{background:#6C4DF6;color:#fff}
-.screen #mx.touring{z-index:56;pointer-events:none;transform:none}`;
+[data-t=dark] #tour .tr-box::before{border-bottom-color:#1E1A33}
+[data-t=dark] #tour .tr-box.above::before{border-top-color:#1E1A33}
+#tour p{margin:0 0 4px;font-size:15px;line-height:1.5;font-weight:600}
+#tour .tr-act{display:flex;justify-content:space-between}
+#tour button{font:inherit;font-size:15px;font-weight:800;border:0;background:none;padding:12px 2px;cursor:pointer;color:inherit;opacity:.55}
+#tour .tr-next{color:#6C4DF6;opacity:1}
+[data-t=dark] #tour .tr-next{color:#B9A7FF}
+.screen #mx.touring{z-index:56;pointer-events:none;transform:none;transition:left 1.5s cubic-bezier(.45,0,.55,1),top 1.5s cubic-bezier(.45,0,.55,1)}
+@media(prefers-reduced-motion:reduce){.screen #mx.touring{transition:none}}`;
   document.head.append(css);
 
   const mx = () => document.getElementById('mx');
@@ -59,16 +65,34 @@
       { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', borderRadius: k + 'px' });
 
     root.querySelector('p').textContent = STEPS[step][1];
-    root.querySelector('.tr-n').textContent = `${step + 1} of ${STEPS.length}`;
     root.querySelector('.tr-next').textContent = step === STEPS.length - 1 ? 'Finish' : 'Next';
 
-    // Box and buddy go below the highlighted section if they fit, otherwise above it.
-    const box = root.querySelector('.tr-box'), bh = box.offsetHeight, need = bh + 96;
-    const below = H - b >= need;
-    const top = below ? b + 96 : Math.max(96, y - bh - 14);
+    // The chat bubble goes below the section if it fits, otherwise above it.
+    const box = root.querySelector('.tr-box'), bh = box.offsetHeight, gap = 76;
+    const below = H - b >= bh + gap + 8;
+    const top = below ? b + gap : Math.max(8, y - gap - bh);
+    box.classList.toggle('above', !below);
     box.style.top = top + 'px';
+    orbit(x, y, r, b, W);
+  }
+
+  // The buddy flies around the highlighted section, never over the chat bubble.
+  function orbit(x, y, r, b, W) {
+    clearInterval(fly);
     const c = mx();
-    if (c) Object.assign(c.style, { left: '24px', top: top - 88 + 'px', right: 'auto', bottom: 'auto' });
+    if (!c) return;
+    const left = Math.max(2, x - 6), right = Math.min(W - 74, r - 66), mid = (left + right) / 2;
+    const H = scr.clientHeight, over = y - 66, under = b - 10;
+    const hasOver = over >= 0, hasUnder = under + 84 <= H;
+    const path = hasOver && hasUnder ? [[left, over], [right, over], [right, under], [left, under]]
+      : [left, mid, right, mid].map((px, i) => [px, (hasOver ? over : under) - (i % 2 ? 0 : 6)]);
+    let i = 0;
+    const go = () => {
+      const [px, py] = path[i++ % path.length];
+      Object.assign(c.style, { left: px + 'px', top: py + 'px', right: 'auto', bottom: 'auto' });
+    };
+    go();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) fly = setInterval(go, 1600);
   }
 
   function move(d) {
@@ -78,6 +102,7 @@
   }
 
   function end() {
+    clearInterval(fly);
     root.remove();
     root = null;
     const c = mx();
@@ -96,7 +121,7 @@
     root.id = 'tour';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-label', 'App tour');
-    root.innerHTML = '<div class="tr-blur"></div><div class="tr-ring"></div><div class="tr-box"><p aria-live="polite"></p><div class="tr-act"><span class="tr-n"></span><button class="tr-skip">Skip</button><button class="tr-next"></button></div></div>';
+    root.innerHTML = '<div class="tr-blur"></div><div class="tr-ring"></div><div class="tr-box"><p aria-live="polite"></p><div class="tr-act"><button class="tr-skip">Skip</button><button class="tr-next"></button></div></div>';
     root.querySelector('.tr-skip').onclick = end;
     root.querySelector('.tr-next').onclick = () => move(1);
     root.onkeydown = e => e.key === 'Escape' && end();
@@ -104,7 +129,6 @@
     const c = mx();
     if (c) { saved = c.style.cssText; c.classList.remove('off', 'snap'); c.classList.add('touring'); }
     draw();
-    root.querySelector('.tr-next').focus({ preventScroll: true });
   }
 
   const ready = () =>
@@ -115,7 +139,7 @@
     if (S.needOnb && !S.tourDone && !S.needTour) { S.needTour = 1; save(); }
     if (root) {
       if (!ready()) { // a popup or sign out took over: pause and retry later
-        root.remove(); root = null;
+        clearInterval(fly); root.remove(); root = null;
         const c = mx();
         if (c) { c.classList.remove('touring'); c.style.cssText = saved; }
       }
