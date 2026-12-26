@@ -1,17 +1,24 @@
-// tour.js: first-time home screen tour, guided by the AI buddy (#mx).
+// tour.js: first-time tours of Home and Study tools, guided by the AI buddy (#mx).
 // Self-contained: adds its own styles and changes no existing design.
 (() => {
   const scr = document.querySelector('.screen');
   if (!scr) return;
-  const force = new URLSearchParams(location.search).has('tour'); // ?tour replays it
-  let forced = force, step = 0, root = null, saved = '', timer = 0, fly = 0;
+  // ?tour replays each page's tour once
+  const forced = new Set(new URLSearchParams(location.search).has('tour') ? ['home', 'study'] : []);
+  let page = '', step = 0, root = null, saved = '', timer = 0, fly = 0;
 
   const q = s => scr.querySelector(s);
   const section = title => {
     const row = [...scr.querySelectorAll('#sc .row')].find(r => r.textContent.includes(title));
     return row ? [row, row.nextElementSibling] : [];
   };
-  const STEPS = [
+  const upTo = (title, n) => {
+    const out = [];
+    for (let e = section(title)[0]; e && out.length < n; e = e.nextElementSibling) out.push(e);
+    return out;
+  };
+  const TOURS = {
+  home: [
     [() => [q('#sc .head')], "Hi, I'm your study buddy. Up here you'll find your progress and your notifications."],
     [() => [q('#sc .quick')], 'Ask a question, start a focus timer, or tap the AI button to chat with me.'],
     [() => [q('#sc .promo')], 'This card suggests what to do next, so you always know where to start.'],
@@ -19,7 +26,15 @@
     [() => section('Shortcuts'), 'Shortcuts take you straight to assignments, textbooks and flashcards.'],
     [() => [...section("Today's Tasks"), q('#tk')], "Plan your day here. Add your tasks and tick them off as you finish."],
     [() => [q('.nav')], 'Use this bar to move between Home, Study, Tutor, Stats and your profile.']
-  ];
+  ],
+  study: [
+    [() => [q('#sc section.card')], 'Welcome to Study tools. This shows your level, semester, courses, units and CGPA. Change your semester here.'],
+    [() => [q('#sc .st-row')], 'Open your timetable, tasks, calendar, exam countdown and CGPA calculator from this row.'],
+    [() => upTo('Your courses', 2), 'Your courses are listed here. Tap one to see its outline, materials and study tools.'],
+    [() => [q('#sc button[onclick*="x:add"]')], 'Tap Add course and search by code or title.'],
+    [() => section('More study tools'), 'Find flashcards, assignment help, past questions and the reader here.']
+  ]
+  };
 
   const css = document.createElement('style');
   css.textContent = `
@@ -46,7 +61,7 @@
 
   function draw() {
     if (!root) return;
-    const els = STEPS[step][0]().filter(Boolean);
+    const STEPS = TOURS[page], els = STEPS[step][0]().filter(Boolean);
     if (!els.length) return move(1);
     const sc = q('#sc'), s = scr.getBoundingClientRect();
     if (sc && sc.contains(els[0])) {
@@ -97,7 +112,7 @@
 
   function move(d) {
     step += d;
-    if (step >= STEPS.length) return end();
+    if (step >= TOURS[page].length) return end();
     draw();
   }
 
@@ -109,13 +124,14 @@
     if (c) { c.classList.remove('touring'); c.style.cssText = saved; }
     const sc = q('#sc');
     if (sc) sc.scrollTop = 0;
-    forced = false;
-    S.tourDone = 1;
-    S.needTour = 0;
+    forced.delete(page);
+    if (page === 'home') { S.tourDone = 1; S.needTour = 0; }
+    else S.tourStudy = 1;
     save();
   }
 
-  function begin() {
+  function begin(name) {
+    page = name;
     step = 0;
     root = document.createElement('div');
     root.id = 'tour';
@@ -131,21 +147,28 @@
     draw();
   }
 
-  const ready = () =>
-    S.user && !S.needOnb && !ONE && V === 'home' && q('#sc .head') && !q('.pop,.sheet');
+  // Which tour fits the screen on show, if any.
+  const ready = () => {
+    if (!S.user || S.needOnb || ONE || q('.pop,.sheet')) return '';
+    if (V === 'home' && q('#sc .head')) return 'home';
+    return V === 'study' && !seg && q('#sc .st-row') ? 'study' : '';
+  };
+  const due = name => forced.has(name) || (name === 'home' ? S.needTour && !S.tourDone
+    : name === 'study' && (S.needTour || S.tourDone) && !S.tourStudy);
 
   function check() {
     // app.js sets needOnb only for brand new accounts.
     if (S.needOnb && !S.tourDone && !S.needTour) { S.needTour = 1; save(); }
     if (root) {
-      if (!ready()) { // a popup or sign out took over: pause and retry later
+      if (ready() !== page) { // a popup, sign out or another screen took over: pause and retry later
         clearInterval(fly); root.remove(); root = null;
         const c = mx();
         if (c) { c.classList.remove('touring'); c.style.cssText = saved; }
       }
       return;
     }
-    if ((forced || (S.needTour && !S.tourDone)) && ready()) begin();
+    const name = ready();
+    if (name && due(name)) begin(name);
   }
 
   const later = () => { clearTimeout(timer); timer = setTimeout(check, 500); };
