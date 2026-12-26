@@ -5,7 +5,7 @@
   if (!scr) return;
   // ?tour replays each page's tour once
   const forced = new Set(new URLSearchParams(location.search).has('tour') ? ['home', 'study'] : []);
-  let page = '', step = 0, root = null, saved = '', timer = 0, fly = 0;
+  let page = '', step = 0, root = null, saved = '', timer = 0;
 
   const q = s => scr.querySelector(s);
   const section = title => {
@@ -53,7 +53,7 @@
 #tour button{font:inherit;font-size:15px;font-weight:800;border:0;background:none;padding:12px 2px;cursor:pointer;color:inherit;opacity:.55}
 #tour .tr-next{color:#6C4DF6;opacity:1}
 [data-t=dark] #tour .tr-next{color:#B9A7FF}
-.screen #mx.touring{z-index:56;pointer-events:none;transform:none;transition:left 1.5s cubic-bezier(.45,0,.55,1),top 1.5s cubic-bezier(.45,0,.55,1)}
+.screen #mx.touring{z-index:56;pointer-events:none;transform:none;transition:left .6s ease,top .6s ease}
 @media(prefers-reduced-motion:reduce){.screen #mx.touring{transition:none}}`;
   document.head.append(css);
 
@@ -88,26 +88,9 @@
     const top = below ? b + gap : Math.max(8, y - gap - bh);
     box.classList.toggle('above', !below);
     box.style.top = top + 'px';
-    orbit(x, y, r, b, W);
-  }
-
-  // The buddy flies around the highlighted section, never over the chat bubble.
-  function orbit(x, y, r, b, W) {
-    clearInterval(fly);
+    // The buddy hovers in one spot between the section and its chat bubble.
     const c = mx();
-    if (!c) return;
-    const left = Math.max(2, x - 6), right = Math.min(W - 74, r - 66), mid = (left + right) / 2;
-    const H = scr.clientHeight, over = y - 66, under = b - 10;
-    const hasOver = over >= 0, hasUnder = under + 84 <= H;
-    const path = hasOver && hasUnder ? [[left, over], [right, over], [right, under], [left, under]]
-      : [left, mid, right, mid].map((px, i) => [px, (hasOver ? over : under) - (i % 2 ? 0 : 6)]);
-    let i = 0;
-    const go = () => {
-      const [px, py] = path[i++ % path.length];
-      Object.assign(c.style, { left: px + 'px', top: py + 'px', right: 'auto', bottom: 'auto' });
-    };
-    go();
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) fly = setInterval(go, 1600);
+    if (c) Object.assign(c.style, { left: '18px', top: (below ? b - 8 : y - 72) + 'px', right: 'auto', bottom: 'auto' });
   }
 
   function move(d) {
@@ -117,7 +100,6 @@
   }
 
   function end() {
-    clearInterval(fly);
     root.remove();
     root = null;
     const c = mx();
@@ -161,7 +143,7 @@
     if (S.needOnb && !S.tourDone && !S.needTour) { S.needTour = 1; save(); }
     if (root) {
       if (ready() !== page) { // a popup, sign out or another screen took over: pause and retry later
-        clearInterval(fly); root.remove(); root = null;
+        root.remove(); root = null;
         const c = mx();
         if (c) { c.classList.remove('touring'); c.style.cssText = saved; }
       }
