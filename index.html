@@ -682,7 +682,7 @@ function popH(){const av=!S.trial;return`<div class="pop" id="pop" role="dialog"
 let DEFER=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();DEFER=e;if(document.getElementById('ipop'))R()});
 addEventListener('appinstalled',()=>{S.needInstall=0;save();const e=document.getElementById('ipop');if(e)e.remove()});
 /* Counts one visit per session: install guide on the 1st, Premium offer on the 3rd and every 7th after (free plan only) */
-function countReturn(){try{if(sessionStorage.getItem('counted'))return;sessionStorage.setItem('counted','1')}catch(e){}const v=S.visits=(S.visits||0)+1;S.needPop=!isPrem()&&v>=3&&(v-3)%7==0?1:0;S.needInstall=installed()?0:1}
+function countReturn(){try{if(sessionStorage.getItem('counted'))return;sessionStorage.setItem('counted','1')}catch(e){}const v=S.visits=(S.visits||0)+1;S.needPop=!isPrem()&&v>=3&&(v-3)%7==0?1:0;S.needInstall=!installed()&&(v-1)%3==0?1:0}
 function installed(){return matchMedia('(display-mode: standalone)').matches||!!navigator.standalone}
 function installClose(){S.needInstall=0;save();const e=document.getElementById('ipop');if(e)e.remove()}
 async function installNow(){const p=DEFER;if(!p)return;DEFER=null;p.prompt();await p.userChoice;installClose()}
